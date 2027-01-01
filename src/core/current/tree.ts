@@ -29,7 +29,7 @@ import { classAB, flybackDuty, scaled } from './treeMath'
 import { coilOf, COIL_ANY } from './coil'
 import { isPin } from '../model'
 import { superCap } from '../thermal/rough'
-import { gateSay } from './gateUse'
+import { gateSay, mayRegulate } from './gateUse'
 
 export type NodeKind = 'quelle' | 'schiene' | 'stufe' | 'last' | 'verbraucher' | 'rest'
 export interface TreeNode {
@@ -117,7 +117,7 @@ function build(raw: Board): PowerTree {
   // ---------- Schienen hinter Übertragern: Übersetzung mal Eingangsspannung, dann die Spannungen dahinter neu verfolgen
   const nominal = (n: number) => volts.get(n) ?? s.c.volts.get(n)?.nom
   /** Transistoren in diesem Weg, die nicht nachweislich schalten */
-  const steers = (l: { f: Footprint[]; kind: string }) => l.kind === 'transistor' ? l.f.filter(f => /^(Q|T)$/.test(prefix(f)) && s.gate(f).state !== 'schaltet') : [], bends = (l: { f: Footprint[]; kind: string; drop: number }) => { const q = steers(l); return q.length > 0 && (l.drop > 0 || q.some(f => s.gate(f).state === 'linear')) }
+  const steers = (l: { f: Footprint[]; kind: string }) => l.kind === 'transistor' ? l.f.filter(f => /^(Q|T)$/.test(prefix(f)) && s.gate(f).state !== 'schaltet') : [], bends = (l: { f: Footprint[]; kind: string; drop: number }) => { const q = steers(l); return q.length > 0 && (l.drop > 0 || q.some(f => mayRegulate(s.gate(f)))) }
   const feed = (from: number, v: number, l = linksOf(s)) => { const todo: [number, number][] = [[from, v]], seen = new Set([from]); for (const [n, u] of todo) { if (nominal(n) === undefined) volts.set(n, u); for (const x of l(n)) if (!seen.has(x.to) && x.kind !== 'intern') { seen.add(x.to); if (nominal(x.to) === undefined && (upTo.has(n) || bends(x))) upTo.add(x.to); todo.push([x.to, (nominal(n) ?? u) - Math.sign(u) * Math.min(x.drop, Math.abs(u) / 2)]) } } }
   for (const z of s.zeners) volts.set(z.out, z.v)
   for (const r of known) feed(r.nets[0], r.volts!.nom)
@@ -183,6 +183,8 @@ function build(raw: Board): PowerTree {
   /** Fließt aus einer Schiene mit vt Volt Strom in die Quelle an Netz n? Ein Akku lädt schon ab seiner leeren Spannung, ein Netzteil nimmt nur bei höherer Spannung etwas auf */
   const sinks = (n: number, vt: number) => { const r = sinkOf.get(n), v = r?.volts?.nom; return !!r && vt > 0 && (cell(r) ? v === undefined || vt > 0.9 * Math.min(v, r.volts!.min) : v !== undefined && vt > v + 0.5) }
   /** Lässt der Durchgang Strom von a nach b, während a speist? Diode immer, ein Transistor über seine Körperdiode oder wenn ein Signal ihn schaltet; ein Gate an der anderen Versorgung sperrt ihn (Quellenumschaltung) */
+  /** Spannung am regelnden Transistor. Volle Spannung an der Last ist oft nur ihr Nennwert: Spricht die Ansteuerung für Linearbetrieb, belegt das keinen Schalter */
+  const spare = (f: Footprint, v: number) => { if (v >= 0.05 || !mayRegulate(s.gate(f))) drops[f.ref] = v }
   const passes = (l: { f: Footprint[]; kind: string }, a: number) => l.kind !== 'transistor' || l.f.some(f => { if (!/^(Q|T)$/.test(prefix(f))) return true; const p = fetChannel(c, f) === 'P', body = role(f, a).some(r => p ? /^(D|DRAIN)\d?$/.test(r) : /^(S|SOURCE)\d?$/.test(r)), g = s.gate(f); return body || !isFet(c, f) || !g.fixed || !c.nets(f).some(n => role(f, n).some(r => /^(G|GATE)\d?$/.test(r)) && at(n).some(x => c.nets(x).some(m => m !== n && !c.gnd(m) && !c.nets(f).includes(m) && (vOf(m) ?? 0) > 0))) })
   const input = (r: PlugRow): PlugInput => trial?.row === r ? { amps: trial.amps } : r.input
   const what = (r: PlugRow) => `${r.refs.join(', ')} ${r.title}`
@@ -263,7 +265,7 @@ function build(raw: Board): PowerTree {
           b.legs.forEach((l, k) => {
             const mid = [...l.ups, ...l.los].map(f => f.ref), pl = s.plugs(l.out).map(f => f.ref), first = k % 2 === 0
             if (l.coil) { single(l.mid, g.load, first ? mid : [l.coil.ref], first ? [l.coil.ref] : mid); single(l.out, g.load, first ? [l.coil.ref] : pl, first ? pl : [l.coil.ref]) } else single(l.mid, g.load, first ? mid : pl, first ? pl : mid)
-            if (mode === 0) for (const f of [...l.ups, ...l.los]) { if (g.pulse || b.kind === 'dreh') { duty[f.ref] = 0.5; continue } const on = k === 0 ? l.ups.includes(f) : l.los.includes(f); duty[f.ref] = on ? 1 : 0; if (!on) idle[f.ref] = 1 }
+            if (mode === 0) for (const f of [...l.ups, ...l.los]) { fets[f.ref] = g.load; if (g.pulse || b.kind === 'dreh') { duty[f.ref] = 0.5; continue } const on = k === 0 ? l.ups.includes(f) : l.los.includes(f); duty[f.ref] = on ? 1 : 0; if (!on) idle[f.ref] = 1 }
             stray(l.out, [...mid, ...(l.coil ? [l.coil.ref] : [])], g.load, true); if (l.coil) stray(l.mid, [...mid, l.coil.ref], g.load, true)
             const gr = s.ground(l.bot); if (gr) { const shared = b.legs.every(x => x.bot === l.bot), eff = b.kind === 'dreh' ? shared ? Math.sqrt(i * i + ac) / b.legs.length : g.load / Math.SQRT2 : Math.sqrt(i * i + ac) / (shared ? b.legs.length : 1); if (gr.via.length) single(l.bot, eff, l.los.map(f => f.ref), gr.via.map(f => f.ref), [], i / b.legs.length); const refs = gr.via.length ? gr.via.map(f => f.ref) : l.los.map(f => f.ref); if (!shared) ret(gr.net, refs, i / b.legs.length, eff); else if (k === 0) ret(gr.net, refs, i, Math.sqrt(i * i + ac)) }
           })
@@ -334,7 +336,7 @@ function build(raw: Board): PowerTree {
         const vo = vOf(l.out), refs = same.flatMap(x => [...x.ups, ...x.los].map(f => f.ref)), key = `#${l.ups[0].ref}`, title = `Abwärtswandler ${same.map(x => x.coil!.ref).join(', ')}`, sw = said(key); mark(...same.flatMap(x => x.ups)); let po: number, o = none()
         if (vo === undefined) { if (sw === undefined) { ask(key, `Welche Leistung gibt der Wandler mit ${l.coil!.ref} an ${name(l.out)} höchstens ab?`, 'Seine Ausgangsspannung ist nicht bekannt'); d.open.push(`${title}: Leistung nicht bekannt`); d.nodes.push(node('stufe', title, refs, n, 0, 0, 'Ausgangsspannung nicht bekannt', 'fehlt', { least: true })); continue } po = sw; o.useful = sw }
         else { o = rail(l.out, vo, same.map(x => x.coil!.ref)); po = o.i * vo; same.forEach(x => single(x.mid, o.i / same.length, [...x.ups, ...x.los].map(f => f.ref), [x.coil!.ref], o.open)) }
-        const p = po / pick(ETA.buck), i = p / U; add(d, i, node('stufe', title, refs, n, i, p, `${wattSay(po)} am Ausgang durch Wirkungsgrad ${pct(ETA.buck)}, Richtwert`, 'geschaetzt', { eta: ETA.buck, loss: p - po, children: vo === undefined ? [] : [node('schiene', name(l.out), [], l.out, o.i, po, 'Spannung aus der Schaltung', 'gerechnet', { children: o.nodes, ...(vague(o) ? { least: true } : {}) })], ...(vague(o) ? { least: true } : {}) }), o.useful, o.lost + p - po); d.open.push(...o.open); d.unk += vo ? o.unk * vo / pick(ETA.buck) / U : 0; const D = vo !== undefined ? Math.min(1, vo / U) : 0.5, io = vo ? o.i : 0; if (mode === 0) for (const x of same) { [...x.ups, ...x.los].forEach(f => { fets[f.ref] = io / same.length / Math.max(1, x.ups.length) }); x.ups.forEach(f => { duty[f.ref] = D }); x.los.forEach(f => { duty[f.ref] = 1 - D }) }
+        const p = po / pick(ETA.buck), i = p / U; add(d, i, node('stufe', title, refs, n, i, p, `${wattSay(po)} am Ausgang durch Wirkungsgrad ${pct(ETA.buck)}, Richtwert`, 'geschaetzt', { eta: ETA.buck, loss: p - po, children: vo === undefined ? [] : [node('schiene', name(l.out), [], l.out, o.i, po, 'Spannung aus der Schaltung', 'gerechnet', { children: o.nodes, ...(vague(o) ? { least: true } : {}) })], ...(vague(o) ? { least: true } : {}) }), o.useful, o.lost + p - po); d.open.push(...o.open); d.unk += vo ? o.unk * vo / pick(ETA.buck) / U : 0; const D = vo !== undefined ? Math.min(1, vo / U) : 0.5, io = vo ? o.i : 0; if (mode === 0) for (const x of same) { [...x.ups, ...x.los].forEach(f => { fets[f.ref] = io / same.length }); x.ups.forEach(f => { duty[f.ref] = D }); x.los.forEach(f => { duty[f.ref] = 1 - D }) }
         const ac = Math.max(0, io * io * D - i * i); local += ac; take(i, same.flatMap(x => x.ups.map(f => f.ref)), ac); loss(key, title, refs, p - po)
         convRet(s.ground(l.bot)?.net, same.flatMap(x => x.los.map(f => f.ref)), start0, i)
       }
@@ -408,10 +410,10 @@ function build(raw: Board): PowerTree {
         // Speisen mehrere Quellen dieselbe Schiene, gilt hinter Diode und Sicherung die Spannung der Quelle, die gerade gerechnet wird
         // Regelt der Transistor, liegt dahinter die Spannung der Last; der Rest bleibt an ihm
         const steer = steers(l), told = steer.length ? rows.find(r => r.role === 'last' && r.nets.includes(l.to) && r.input.volts && r.input.volts < U)?.input.volts ?? (!upTo.has(l.to) && nominal(l.to) !== undefined && Math.abs(nominal(l.to)!) < U - 0.05 ? Math.abs(nominal(l.to)!) : undefined) : undefined
-        if (told !== undefined) { V.set(l.to, Math.sign(u(n)) * told); for (const f of steer) drops[f.ref] = U - told; upTo.delete(l.to) }
+        if (told !== undefined) { V.set(l.to, Math.sign(u(n)) * told); for (const f of steer) spare(f, U - told); upTo.delete(l.to) }
         else if (bends(l) && s.c.volts.get(l.to) === undefined) {
           upTo.add(l.to); const r = rows.find(x => x.role === 'last' && x.nets.includes(l.to) && x.input.volts === undefined)
-          if (r && steer.some(f => s.gate(f).state === 'linear') && !questions.some(x => x.key === r.key)) questions.push({ key: r.key, text: `Welche Spannung liegt im Betrieb an der Last ${r.refs.join(', ')}?`, units: ['volts'], why: `${steer.map(f => f.ref).join(', ')}: ${gateSay(s.gate(steer[0]))}` })
+          if (r && steer.some(f => mayRegulate(s.gate(f))) && !questions.some(x => x.key === r.key)) questions.push({ key: r.key, text: `Welche Spannung liegt im Betrieb an der Last ${r.refs.join(', ')}?`, units: ['volts'], why: `${steer.map(f => f.ref).join(', ')}: ${gateSay(s.gate(steer[0]))}` })
         }
         const R = l.kind === 'widerstand' ? ohmOf(l.f[0])! : 0, vt = Math.sign(u(n)) * (told ?? Math.max(0, U - l.drop)), o = (known.length > 1 && ref === undefined && l.kind !== 'widerstand' && l.kind !== 'intern' && !V.has(l.to) && V.set(l.to, vt), rail(l.to, l.kind === 'widerstand' ? vOf(l.to) ?? vt : vt, l.f.map(f => f.ref), 0, ref)); if (!o.i && !o.open.length && !o.unk && !o.nodes.length) continue
         const top = R ? U / R : Infinity, i = Math.min(o.i, top), dropW = i * Math.max(0, U - Math.abs(u(l.to) - (ref !== undefined ? u(ref) : 0))); const cut = o.i ? i / o.i : 1; d.i += i; d.ac2 += o.ac2; d.useful += o.useful * cut; d.lost += o.lost * cut + dropW; d.va += o.va; d.hf += o.hf; take(i, l.f.map(f => f.ref), o.ac2 + o.hf); if (l.kind === 'diode' && mode === 0) l.f.forEach(f => { diodes[f.ref] = i / l.f.length })
@@ -427,7 +429,7 @@ function build(raw: Board): PowerTree {
         const i = q.amps ?? (q.watts !== undefined ? q.watts / U : U / q.ohm! * (q.load ?? 1)); if (r.kind === 'schalt') stray(r.nets[0], [...refs, ...sw?.f.map(f => f.ref) ?? []], i); if (!i) return
         // Regelt der Schalttransistor, bleibt an ihm, was die Last nicht braucht. Ohne die Spannung der Last ist sein Verlust nicht zu rechnen
         const steer = r.kind === 'schalt' ? (sw?.f ?? []).filter(f => /^(Q|T)$/.test(prefix(f)) && s.gate(f).state !== 'schaltet') : []
-        if (steer.length && r.back !== undefined && mode === 0) { if (q.volts && q.volts <= U) for (const f of steer) drops[f.ref] = U - q.volts; else if (steer.some(f => s.gate(f).state === 'linear') && !questions.some(x => x.key === r.key)) questions.push({ key: r.key, text: `Welche Spannung liegt im Betrieb an der Last ${r.refs.join(', ')}?`, units: ['volts'], why: `${steer.map(f => f.ref).join(', ')}: ${gateSay(s.gate(steer[0]))}. Schaltet er nur ein und aus, die Versorgungsspannung nennen` }) }
+        if (steer.length && r.back !== undefined && mode === 0) { if (q.volts && q.volts <= U) for (const f of steer) spare(f, U - q.volts); else if (steer.some(f => mayRegulate(s.gate(f))) && !questions.some(x => x.key === r.key)) questions.push({ key: r.key, text: `Welche Spannung liegt im Betrieb an der Last ${r.refs.join(', ')}?`, units: ['volts'], why: `${steer.map(f => f.ref).join(', ')}: ${gateSay(s.gate(steer[0]))}. Schaltet er nur ein und aus, die Versorgungsspannung nennen` }) }
         if (q.volts && !steer.length && Math.abs(q.volts - U) > 0.1 * U + 0.3 && mode === 0) note(`${r.refs.join(', ')}: Angegeben ist eine Last für ${de(q.volts)} V, an ${name(n)} liegen ${de(U)} V.`)
         add(d, i, node('last', r.title, r.refs, n, i, i * U, sayLoad(q), 'eingabe'), i * U); take(i, refs)
         if (r.kind === 'led') { const x = s.leds.find(y => y.nets[1] === r.nets[1]); single(r.nets[1], i, refs, [x?.coil?.ref ?? x?.f.ref ?? '']); ret(x && c.nets(x.f).find(c.gnd), x ? [x.f.ref] : [], i) }

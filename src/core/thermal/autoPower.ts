@@ -27,7 +27,7 @@ import { isConnector } from '../design/place'
 import { isBar } from '../current/viaShare'
 import { catalogLimits, catalogNote } from '../parts/catalog'
 import { roughModel } from './rough'
-import { gateSay, gateUse, type GateUse } from '../current/gateUse'
+import { gateSay, gateUse, mayRegulate, type GateUse } from '../current/gateUse'
 import { channelByName } from '../review/voltages'
 import { seedOrigin } from '../parts/db'
 import { isPin, withProps } from '../model'
@@ -419,9 +419,12 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   const roleMemo = new Map<Footprint, Map<string, string>>(), rolesOf = (f: Footprint) => { let r = roleMemo.get(f); if (!r) roleMemo.set(f, r = padRoles(board, f)); return r }
   const uses = new Map<Footprint, GateUse>()
   /** Schaltet der Transistor? Ein eingetragener oder aus der Stufe bekannter Takt oder Einschaltanteil belegt es */
+  const against = new Map<string, string>()
   const useOf = (f: Footprint): GateUse => {
     let u = uses.get(f); if (u) return u; const l = lossOf(f)
-    u = l.fsw !== undefined || l.duty !== undefined ? { state: 'schaltet', by: 'Takt oder Einschaltanteil ist bekannt' } : gateUse({ on: n => onNet.get(n) ?? [], nets: netsOf, roles: rolesOf, text: g => `${g.value} ${g.props.LibRef ?? ''} ${mpnOf(g.props)}`, name: netName, volts: vOf, gnd: isGnd, cls: g => part(g)?.cls, channel: g => part(g)?.data?.channel ?? channelByName(g) }, f)
+    u = gateUse({ on: n => onNet.get(n) ?? [], nets: netsOf, roles: rolesOf, text: g => `${g.value} ${g.props.LibRef ?? ''} ${mpnOf(g.props)}`, name: netName, volts: vOf, gnd: isGnd, cls: g => part(g)?.cls, channel: g => part(g)?.data?.channel ?? channelByName(g) }, f)
+    // Ein eingetragener Takt oder Einschaltanteil gilt. Spricht die Schaltung dagegen, steht das dabei, und der Wert ist nicht belegt
+    if (l.fsw !== undefined || l.duty !== undefined) { if (u.state === 'linear' && l.duty !== 1) against.set(f.ref, `Eingetragen ist ein Schaltbetrieb, aber ${u.by}. Im Linearbetrieb ist der Verlust die Spannung am Transistor mal Strom, viel mehr als hier`); u = { state: 'schaltet', by: 'Takt oder Einschaltanteil ist bekannt' } }
     uses.set(f, u); return u
   }
   const limits = roughModel({ board, vOf, iOf: iTop, gate: useOf, on: n => onNet.get(n) ?? [], roles: rolesOf, cls: f => part(f)?.cls, diode: diodeNets, info: f => {
@@ -467,6 +470,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (under && res.how === 'berechnet') { const { hi: _hi, ...basis } = res.basis ?? { method: res.note }
       // Es fehlt der Strom, nicht der Datenblattwert: Gefragt wird im Leistungsbaum nach der Last
       res = { ...res, vague: 'offen', note: `${res.note} (Mindestwert: Der Strom ist nicht vollständig bekannt)`, basis: { ...basis, ...(basis.inputs ? { inputs: basis.inputs.map(({ ask, ...o }) => o.trust === 'fehlt' ? { ask, ...o } : o) } : {}) } } }
+    useOf(f); const odd = against.get(f.ref); if (odd && ['mosfet', 'bjt'].includes(cls) && res.how !== 'offen') res = { ...res, vague: 'offen', note: `${res.note}. ${odd}` }
     if (res.how === 'offen' && !res.clash) {
       const rough = grob(f, r, cls, res), g = held(f, rough, limit.pMax, r)
       if (!g && rough?.open && !res.note.startsWith(rough.open)) res = { ...res, note: `${res.note}; ${rough.open}` }
@@ -503,7 +507,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
    */
   function held(f: Footprint, g: Grob | undefined, pMax: number | undefined, r: ResolvedPart): Grob & { quiet?: boolean; vague?: true } | undefined {
     // Schalter und Dioden vor einer unbekannten Last (kein Strom herleitbar) und Messwiderstände bis 1 Ω: Dort kann viel fließen, auch im kleinen Gehäuse
-    const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && (!g || !!g.open && ['bjt', 'mosfet'].includes(r.cls) && (useOf(f).state === 'linear' || strong.has(f.ref)))
+    const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && (!g || !!g.open && ['bjt', 'mosfet'].includes(r.cls) && (mayRegulate(useOf(f)) || strong.has(f.ref)))
     const small = wide ? undefined : smallWatts(f, r), top = Math.min(pMax ?? Infinity, small ?? Infinity, small === undefined ? Infinity : (TJ_HOT + 25 - ambient) / perWatt(r)), fits = !!g && !g.open
     if (g && fits && (g.hi <= (pMax ?? 100 / perWatt(r)) || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined, ...(g.soft ? { vague: true as const } : {}) }
     if (small === undefined) {
@@ -714,6 +718,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         if (!s || bad) return open(bad ?? noCurrent(path, 'Drainstrom'), `Drainstrom ${f.ref}`, askI('Drainstrom', path.find(n => !isGnd(n))), { amp, inputs: [rIn] })
         const i = s.i * s.share, cond = fetConduction(i, rHot, duty), inputs: Input[] = [rIn, inI(s, !s.forced)], limits: string[] = []
         if (ld.duty !== undefined) inputs.push({ name: `Einschaltanteil ${f.ref}`, value: `${de(ld.duty * 100, 0)} %`, trust: 'eingabe', ref: f.ref })
+        if (useOf(f).inrush) limits.push('Dauerbetrieb. Beim Einschalten lädt der Transistor die Kondensatoren dahinter im Linearbetrieb: gegen den sicheren Arbeitsbereich (SOA) im Datenblatt prüfen.')
         if (s.share < 1) limits.push(`Der Strom teilt sich gleichmäßig auf ${Math.round(1 / s.share)} parallele Transistoren auf.`)
         let sw = 0, swNote = ''
         if (ld.fsw) {
