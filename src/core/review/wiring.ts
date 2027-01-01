@@ -32,7 +32,7 @@ const fmtR = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `${d
 const GEL = 'nachgelesen 2026-12-25', PINS = 'Pinnamen der Platine bzw. Pinbelegung im Datenblatt'
 
 /** Ladebausteine mit einem Widerstand nach Masse: Ladestrom I = k / R */
-const CHARGER: { re: RegExp; pin: RegExp; k: number; max: number; /** erlaubter Widerstand [kleinster, größter] in Ω */ ohm?: [number, number]; /** was der Baustein bei zu kleinem Widerstand tut */ low?: string; src: string }[] = [
+export const CHARGER: { re: RegExp; pin: RegExp; k: number; max: number; /** erlaubter Widerstand [kleinster, größter] in Ω */ ohm?: [number, number]; /** was der Baustein bei zu kleinem Widerstand tut */ low?: string; src: string }[] = [
   { re: /BQ2407\d/, pin: /^ISET$/, k: 890, max: 1.5, ohm: [590, 8900], low: 'Unter etwa 400 Ω hält er den Anschluss beim Einschalten für kurzgeschlossen und lädt nicht (1,3 mA, Schwelle 520 mV).', src: 'TI BQ2407x (SLUS810N), Kap. 9.3.5: I = 890 AΩ / R, R 590 Ω bis 8,9 kΩ, höchstens 1,5 A (nachgelesen 2026-12-26)' },
   { re: /T[PC]4056/, pin: /^PROG$/, k: 1200, max: 1, src: `NanJing Top Power TP4056, „Rprog Current Setting": I = 1200 V / R, höchstens 1 A (${GEL})` },
   { re: /MCP7383[12]/, pin: /^PROG$/, k: 1000, max: 0.5, src: `Microchip MCP73831/2 (DS20001984G), Kap. 5.1: I = 1000 V / R, höchstens 500 mA (${GEL})` },

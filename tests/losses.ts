@@ -121,18 +121,19 @@ console.log('Schaltregler')
 
 console.log('MOSFET, Dioden, Spule')
 {
-  const Q: Row = ['Q1', 'AO3400', SOT23, ['G', 'GND', 'M-'], 'gullwing', 2.9, 1.3], J: Row = ['J1', 'Motor', 'X:J', ['+12V', 'M-'], 'connector'], D: Row = ['D1', 'SS34', SMA, ['+12V', 'M-'], 'diode', 4.3, 2.6]
+  const Q: Row = ['Q1', 'AO3400', SOT23, ['G', 'GND', 'M-'], 'gullwing', 2.9, 1.3], J: Row = ['J1', 'Motor', 'X:J', ['+12V', 'M-'], 'connector'], D: Row = ['D1', 'SS34', SMA, ['+12V', 'M-'], 'diode', 4.3, 2.6], T: Row = ['U9', 'TC4427', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', ['G', 'GND'], 'gullwing', 4.9, 3.9]
   const g = rig([Q, J, D], { 'M-': 2 }, { loss: { Q1: { fsw: 20, tr: 50, tf: 100, vds: 12, duty: 0.5 } } })
   ok(near(g('Q1').w, 4 * 0.028 * 1.5 * 0.5 + 0.5 * 12 * 2 * 150e-9 * 20e3) && /Schalten/.test(g('Q1').note), `PWM 20 kHz, 50 %: Durchlass 84 mW + Schalten 36 mW = ${(g('Q1').w! * 1e3).toFixed(1)} mW`)
   // Geschaltet, aber ohne Schaltzeiten: der Bereich enthält den Schaltverlust nicht – das muss dastehen
   const nt = rig([Q, J, D], { 'M-': 2 }, { loss: { Q1: { fsw: 200, duty: 0.5 } } })('Q1')
   ok(nt.basis!.limits!.some(x => /liegt höher als der angezeigte Bereich/.test(x)) && asks(nt).some(x => /Schaltzeiten/.test(x)), 'Frequenz ohne Schaltzeiten: Verlust als zu klein gekennzeichnet')
-  const s = rig([Q, J, D], { 'M-': 2 })
+  const s = rig([Q, J, D, T], { 'M-': 2 })
+  const alone = rig([Q, J, D], { 'M-': 2 })('Q1'); ok(alone.how === 'offen' && asks(alone).includes('Leistung Q1'), `ohne sichtbaren Gate-Treiber ist der Schaltbetrieb nicht belegt: offen mit Frage – ${alone.note}`)
   ok(asks(s('Q1')).some(x => /Schaltfrequenz/.test(x)) && s('Q1').basis!.limits!.some(x => /Schaltverluste sind nicht enthalten/.test(x)), 'ohne Frequenz: fehlende Schaltverluste stehen als Frage und Grenze da')
   ok(s('D1').w === 0 && s('D1').basis!.hi === 1 && asks(s('D1')).length === 1, `Freilaufdiode: Dauerbetrieb 0 W, bei PWM bis 1 W – ${s('D1').note}`)
   const small = rig([['Q1', '2N7002', SOT23, ['G', 'GND', '+12V'], 'gullwing', 2.9, 1.3], J, ['U1', 'A', 'X:Y', ['+12V', 'GND'], 'gullwing']], { '+12V': 5 })('Q1')
   ok(small.how === 'grob' && small.vague === 'klein' && small.basis!.hi! < 1, `2N7002 am 5-A-Netz: nur durch sein Gehäuse begrenzt – ${small.note}`)
-  const hv = rig([['Q1', 'IRF840', TO220, ['G', 'M-', 'GND'], 'to220', 10, 4.5], J], { 'M-': 2 })('Q1')
+  const hv = rig([['Q1', 'IRF840', TO220, ['G', 'M-', 'GND'], 'to220', 10, 4.5], J, T], { 'M-': 2 })('Q1')
   ok(near(hv.w, 4 * 0.85 * 2), `IRF840 (500 V), 2 A: Rds(on) heiß × 2,0 → ${hv.w} W (früher × 1,5 → 5,1 W)`)
   const br = rig([['D1', 'MB6S', 'Package_TO_SOT_SMD:TO-269AA', ['VDC', 'GND', 'AC1', 'AC2'], 'gullwing', 4.8, 3.8], ['J1', 'Last', 'X:J', ['VDC', 'GND'], 'connector']], { VDC: 0.5 })('D1')
   ok(near(br.w, 2 * 1.0 * 0.5) && /zwei Dioden/.test(br.note), `Brückengleichrichter 0,5 A: 2 · 1,0 V · 0,5 A = ${br.w} W`)

@@ -40,7 +40,7 @@ console.log('Verlustdaten am Bauteil')
   ok(lossKeys(base.footprints[0], 'mosfet').main.join() === 'fsw,duty,tr,tf,vds' && lossKeys(base.footprints[2], 'other').main.join() === 'dcr' && !lossKeys(base.footprints[1], 'resistor').main.length, 'je Bauteilart nur die Felder, die gerechnet werden')
   // Schaltverluste nach Formel: ½ · U · I · (tr + tf) · f = ½ · 12 · 2 · 30 ns · 20 kHz = 7,2 mW
   const run = (x: Board) => autoPowers({ board: x, pkgs: new Map(x.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(x), currents: new Map([[3, { current: 2, from: 'net' as const }]]), volts: new Map([[1, { v: 12, how: 'Netzname' }], [2, { v: 0, how: 'Masse' }], [3, { v: 12, how: 'Netzname' }]]) as never }).find(a => a.ref === 'Q1')!
-  const one: Board = { ...base, footprints: [base.footprints[0]] }, still = run(one), pwm = run(setLoss(one, ['Q1'], { fsw: 20, tr: 12, tf: 18, vds: 12 }))
+  const one: Board = { ...base, footprints: [base.footprints[0]] }, still = run(setLoss(one, ['Q1'], { duty: 1 })), pwm = run(setLoss(one, ['Q1'], { duty: 1, fsw: 20, tr: 12, tf: 18, vds: 12 }))
   ok(still.w !== undefined && pwm.w !== undefined && Math.abs(pwm.w - still.w - 0.0072) < 1e-4, `eingetragene Schaltdaten kommen in der Verlustrechnung an: ${((pwm.w! - still.w!) * 1000).toFixed(2)} mW (Formel 7,2 mW)`)
 }
 

@@ -67,7 +67,8 @@ import { ViewPanel } from './viewPanel'
 import { ThermalPanel } from './thermalPanel'
 import { ChecksPanel } from './checksPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
-import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
+import { loadName, plugFlow, plugPowers, treeAmps } from '@core/current/treeUse'
+import { trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
 import { netCurrents, viaFlowInput } from '@core/current/ampacity'
 import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
@@ -90,7 +91,7 @@ import { istFirmware, type Datei } from '@core/firmware/dateien'
 import { useFirmwareBox } from './bench/firmwareBox'
 import { gezogeneOrdner, leseDateien } from './bench/firmwareCard'
 import { si, simChecks } from '@core/circuit/measure'
-import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
+import { effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
@@ -108,7 +109,8 @@ import { countFindings, type StepCounts } from './statusJob'
 import { SheetHost } from './sheets'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
-import { InputTrail, readInputs, withInputs } from './boardInputs'
+import { FlowFold, LevelBar, PlugPanel, type Level } from './plugPanel'
+import { boardId, InputTrail, readInputs, withInputs } from './boardInputs'
 import { useElectrics } from './electricPanel'
 import { ApprovalReminder, APPROVAL_KEY } from './approvals'
 import { MARKS } from './checkMarks'
@@ -780,12 +782,19 @@ export function App() {
   const simFindings = useMemo(() => board && circuit.b && simData && simPower ? simChecks(board, pkgs, lib, circuit.b, simData.i, simPower) : NO_FINDINGS, [board, pkgs, lib, circuit.b, simData, simPower])
   // Verlustleistung je Bauteil automatisch (Simulation vor Formel vor typischem Wert); powers bleiben die eigenen Werte
   const katalog = useCatalogNotes(board, tab === 'flow') // Einschaltwiderstand, Drosselwiderstand, Nennströme aus dem Katalog
+  // Umfang der Eingabe: Wer schon Pins oder Bauteile eingetragen hat, sieht weiter die bisherige Oberfläche; sonst reichen die Stecker
+  const [levels, setLevels] = useState<Record<string, Level>>({}), bid = useMemo(() => board ? boardId(board) : '', [board?.footprints, board?.nets]) // eslint-disable-line react-hooks/exhaustive-deps
+  const startLevel = useMemo((): Level => { const kept = recall('boardlab:umfang:' + bid); return kept === 'einfach' || kept === 'fortgeschritten' || kept === 'experte' ? kept : !board?.plugs && (Object.keys(powers).length || Object.values(curTerms).some(l => l.length) || Object.keys(board?.rules?.netCurrent ?? {}).length) ? 'experte' : 'einfach' }, [bid, proj]) // eslint-disable-line react-hooks/exhaustive-deps
+  const level = levels[bid] ?? startLevel
+  const setLevel = (l: Level) => { setLevels(x => ({ ...x, [bid]: l })); remember('boardlab:umfang:' + bid, l) }
+  /** Platine für Ströme und Verluste: Unterhalb von „Experte" wird aus den Steckern gerechnet, auch wenn dort noch nichts eingetragen ist */
+  const flowBoard = useMemo(() => board && level !== 'experte' && !board.plugs ? { ...board, plugs: {} } : board, [board, level])
   const autoPower = useMemo(() => {
-    if (!board) return []
+    if (!board || !flowBoard) return []
     // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
     // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
-    try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
-  }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog]) // eslint-disable-line react-hooks/exhaustive-deps
+    try { return plugPowers({ board: flowBoard, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
+  }, [flowBoard, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog]) // eslint-disable-line react-hooks/exhaustive-deps
   const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers]), warmPowers = useMemo(() => knownPowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
   const setOnePower = useCallback((ref: string, w: number | undefined) => setPowers(p => { const n = { ...p }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; return n }), [])
@@ -833,7 +842,7 @@ export function App() {
     if (board) try { for (const [n, v] of netVoltages(board)) if (Number.isFinite(v.v)) m.set(board.nets[n], v.v) } catch { /* ohne Spannungen */ }
     return m
   }, [board])
-  const flowPlan = useMemo(() => board ? planFlow(board, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [] }, [board, curTerms, autoPower, effPowers, netVolts])
+  const flowPlan = useMemo(() => flowBoard ? plugFlow(flowBoard, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [], fromTree: [] }, [flowBoard, curTerms, autoPower, effPowers, netVolts])
   const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
   const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
   const curAsks = useMemo(() => [...(flowRes ? [flowRes.coupled.basis] : []), ...curResults.map(r => r.basis)], [curResults, flowRes])
@@ -1741,9 +1750,9 @@ export function App() {
   // ---------- Kopfleiste: Freigaben, Häkchen, Elektrik ----------
   const curFresh = curResults.length > 0 && curSig === planSig
   const curOpts = useMemo(() => ({
-    volts: netVolts, estimated: new Set(flowPlan.parts.filter(p => p.estimated && p.net).map(p => p.net!)),
+    volts: netVolts, estimated: new Set([...flowPlan.parts.filter(p => p.estimated && p.net).map(p => p.net!), ...flowPlan.fromTree]), ...(board?.plugs ? { tree: treeAmps(board) } : {}),
     ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
-  }), [netVolts, flowPlan, curFresh, curResults, flowRes])
+  }), [netVolts, flowPlan, curFresh, curResults, flowRes, board?.plugs, board?.loadCases]) // eslint-disable-line react-hooks/exhaustive-deps
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
@@ -2069,7 +2078,7 @@ export function App() {
               <b className="cap">{curMode === 'j' ? 'Stromdichte' : curMode === 'i' ? 'Strom' : 'ΔU'}</b>
             </div>
           )}
-          {board && keyOn && <HeatKey result={result} currents={curShown ? curResults : []} heat={heatShown || !curShown} load={loadCase} setLoad={switchLoad} missing={missingPower}
+          {board && keyOn && <HeatKey result={result} currents={curShown ? curResults : []} heat={heatShown || !curShown} load={loadCase} name={flowBoard ? loadName(flowBoard) : undefined} setLoad={switchLoad} missing={missingPower}
             known={loadCase === 'typ' ? { typ: caseDone, voll: otherDone } : { typ: otherDone, voll: caseDone }} same={loadCase === 'voll' && !!other && JSON.stringify([other.powers, other.terms]) === JSON.stringify([powers, curTerms])}
             showAt={c => { setSpot({ at: c.maxJAt, n: Date.now() }); setTab('layout') }} />}
           {board && tab === 'flow' && flowTip && !pinMenu && <div className="flowtip" style={{ left: flowTip.x + 14, top: flowTip.y + 14 }}>{flowTip.lines.map((l, i) => i ? <div key={i}>{l}</div> : <b key={i}>{l}</b>)}</div>}
@@ -2101,9 +2110,11 @@ export function App() {
             {tab === 'view' && <ViewPanel key={proj} firmware={fwBox.alle.map(f => f.ref)} zurFirmware={zurFirmware} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} showPrinted={showPrinted} setShowPrinted={on => { remember('boardlab:druckteile', on ? '1' : '0'); setShowPrinted(on) }} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
-              <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
-                anim={curFlow} setAnim={setCurFlow} joule={joule} setJoule={setJoule} hasCur={curResults.length > 0} />
-              <ThermalPanel key={proj} board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
+              <LevelBar level={level} setLevel={setLevel} />
+              <FlowFold open={level === 'experte'}><FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
+                anim={curFlow} setAnim={setCurFlow} joule={joule} setJoule={setJoule} hasCur={curResults.length > 0} /></FlowFold>
+              <ThermalPanel key={proj} level={level} simple={(env, asks) => <PlugPanel board={board} level={level} onView={b => editBoard(b, { view: true })} onPick={r => setSelected(r)} setDuration={s => setSettings({ ...settings, duration: s })} env={env} asks={asks} ownPowers={Object.keys(powers)} />}
+                board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
                 result={result} progress={progress} run={() => startRun('zusammen')} cancel={cancelRun} coupled={joule && flowPlan.ready.length > 0}
                 others={[
                   { text: 'Nur Ströme', title: `Ströme und Spannungsabfall allein, Kupfer überall ${curSettings.copperTemp} °C`, run: () => startRun('strom'), disabled: flowPlan.ready.length ? undefined : 'Erst an einem Netz Quelle und Last festlegen' },
@@ -2119,8 +2130,8 @@ export function App() {
                     : progress !== null ? { busy: twice ? 0.5 + progress * 0.5 : progress, busyText: `Wärme … ${pct(progress)}` } : { busy: null }
                 })()}
                 runDisabled={!canRun}
-                runText={!canRun ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Strom und Wärme berechnen (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'})` : 'Wärme berechnen'}
-                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} run={flowRes} heat={tracksHeat} />}
+                runText={!canRun ? level === 'experte' ? 'Erst Quelle/Last oder Leistung festlegen' : 'Erst Versorgung und Last eintragen' : flowPlan.ready.length ? `Strom und Wärme berechnen (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'})` : 'Wärme berechnen'}
+                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} run={flowRes} heat={tracksHeat} least={flowBoard?.plugs ? new Set([...treeAmps(flowBoard)].filter(([, x]) => !x.complete).map(([n]) => n)) : undefined} />}
                 kz={board.thermalMeasure?.calib && result?.model === 'lagen' ? { value: board.thermalMeasure.calib.kz, calibrated: board.thermalMeasure.calib.n } : undefined}
                 measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}

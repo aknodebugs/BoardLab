@@ -1863,6 +1863,23 @@ export const TOPICS: HelpTopic[] = [
     id: 'flow', title: 'Strom & Wärme: Ströme, Verluste, Erwärmung', group: 'Prüfen und Simulieren',
     summary: 'Festlegen, wo Strom herein- und abfließt und was die Bauteile verheizen – dann Ströme und Temperaturen gemeinsam rechnen.',
     body: [
+      { p: 'Oben wählst du den Umfang: **Einfach** fragt nur, was an den Steckern anliegt. **Fortgeschritten** nimmt dazu Betriebsfälle, Ströme je Schiene und die Kühlung. **Experte** zeigt jeden Pin und jedes Bauteil. Beim Umschalten bleibt alles Eingetragene erhalten.' },
+      { h: 'Einfach und Fortgeschritten' },
+      { list: [
+        '**Versorgung**: die Spannung, bei Bedarf als Bereich, dazu freiwillig der Höchststrom der Quelle.',
+        '**Last**: je Ausgang Ohm, Watt oder Ampere. **nichts** heißt, dass dort nichts hängt. Hat BoardLab einen Anschluss falsch eingeordnet, wählst du daneben die richtige Art.',
+        '**Mehrere Ausgänge an einem Stecker** (Schrittmotor, LED-Kanäle): Gilt ein Wert für jeden einzeln, „je 1,5 A“ schreiben.',
+        '**Akku hinter einem Lader oder einer Diode**: Er zählt als Last. Fragt BoardLab nach dem Ladestrom, den höchsten eintragen, den die Schaltung zulässt.',
+        '**Regelt ein Transistor** statt nur zu schalten (Stromsenke, Längsregler, Operationsverstärker am Gate), fragt BoardLab nach der Spannung an der Last. Verlust ist der Rest der Versorgungsspannung mal Strom. Ohne diese Angabe bleibt er offen.',
+        'Daraus entsteht der **Leistungsbaum**: jede Schiene und jeder Wandler mit Strom, Leistung und Verlust. Ein Klick auf eine Zeile zeigt Bereich und Herkunft.',
+        '**mind.** steht vor einem Strom, solange an einem Ausgang die Angabe fehlt oder der Strom eines Teils nicht bekannt ist, etwa bei einem Relaiskontakt, Motor oder fremden Baustein. So ein Strom gilt nie als in Ordnung.',
+        'Hängen mehrere Klemmen an derselben Schiene, hält BoardLab eine für die Einspeisung und fragt bei den übrigen nach. Ist es umgekehrt, stellst du die Art um.',
+        'Weichen Netzklasse und hergeleiteter Strom voneinander ab, steht es unter den Angaben. Gerechnet wird mit dem größeren Wert.',
+        'Lötfahnen, Schraubanschlüsse und Stromschienen stehen unter **Weitere Ausgänge**, weil eine Leitung daran hängen kann. Führen sie nur Strom auf der Platine weiter, wählst du **nichts**.',
+        'Eine Stufe, die BoardLab nicht erkennt, wird nicht geraten, sondern mit einer Frage nach ihrer Leistung gemeldet.',
+        'Lautsprecher rechnet BoardLab mit einem Sinuston bei voller Aussteuerung. Für Musik gibt es unter **Fortgeschritten** einen Betriebsfall mit einem Achtel der Leistung.'
+      ] },
+      { h: 'Experte' },
       { steps: [
         'Unter **Was fließt wo** je Netz mindestens eine **Quelle** und eine **Last** mit Strom festlegen. Das geht in der Liste oder mit einem Klick auf ein Pad.',
         'Unter **Bauteile** die Verlustleistungen ansehen. **geschätzt** heißt aus Schaltung oder Datenblatt vorbelegt. **offen** heißt unbekannt und nicht eingerechnet.',

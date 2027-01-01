@@ -9,3 +9,5 @@
 .srctbl { margin-bottom: 8px; }
 .noend p { margin: 6px 0 0; }
 .noend button.link { padding: 0; }
+/* Schmale Seitenleiste: Die Ergebnistabellen brechen in Überschriften und Namen um, statt die ganze Leiste seitlich rollen zu lassen */
+@media (max-width: 1280px) { aside .tbl th { font-size: 10px; letter-spacing: 0; } aside .tbl td:first-child { overflow-wrap: anywhere; } aside .tbl th, aside .tbl td, .tbl.flowtbl th, .tbl.flowtbl td { padding-inline: 2px; } }

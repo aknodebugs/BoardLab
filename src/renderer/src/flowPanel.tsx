@@ -145,7 +145,8 @@ export function viaLoads(results: CurrentResult[]): ViaLoad[] {
 const viaName = (l: ViaLoad) => l.v.kind === 'via' ? `Via ${fmt(l.v.drill, 2)} mm` : `${l.v.ref}.${l.v.pad}`
 
 /** Ergebnis der Ströme: je Netz, das gewählte Netz im Einzelnen, die am stärksten belasteten Bahnen */
-export function CurrentResults({ results, errors, tracks, sel, setSel, stale, temp, run, heat }: {
+export function CurrentResults({ results, errors, tracks, sel, setSel, stale, temp, run, heat, least }: {
+  /** Netze, deren Strom nur ein Mindestwert ist */ least?: Set<string>
   results: CurrentResult[]; errors: { net: string; message: string }[]; tracks: TrackFlow[]
   sel: string; setSel: (n: string) => void; stale: boolean
   /** feste Kupfertemperatur der getrennten Rechnung, °C */
@@ -171,9 +172,9 @@ export function CurrentResults({ results, errors, tracks, sel, setSel, stale, te
       {stale && <p className="hint warn">veraltet – Vorgaben seit der Rechnung geändert, neu berechnen.</p>}
       {results.length > 0 && <table className="tbl flowtbl">
         <thead><tr><th>Netz</th><th>Strom</th><th title="größter Spannungsabfall von der Quelle bis zu einer Last">ΔU max</th><th title="Wärme, die im Kupfer entsteht">Verlust</th>{temps && <th title="heißeste Stelle im Kupfer dieses Netzes, Endzustand">Kupfer</th>}<th title="Stromdichte">A/mm²</th></tr></thead>
-        <tbody>{results.map(r => { const s = jStatus(r.maxJ); return (
+        <tbody>{results.map(r => { const low = !!least?.has(r.net), s = low && r.maxJ < 100 ? { cls: '', text: 'Mindestwert: Nicht alle Lasten sind bekannt, es kann mehr fließen' } : jStatus(r.maxJ); return (
           <tr key={r.net} className={r.net === sel ? 'on' : ''} onClick={() => setSel(r.net === sel ? '' : r.net)}>
-            <td><b>{clean(r.net)}</b></td><td>{fA(r.totalCurrent)}</td><td>{fV(r.maxDrop)}</td><td>{fW(r.power)}</td>{temps && <td title={`auf ${temps.get(r.net)?.layer ?? '?'}, davon ${fmt(temps.get(r.net)?.amps ?? NaN, 1)} K durch Strom`}>{fmt(temps.get(r.net)?.max ?? NaN, 0)} °C</td>}<td><span className={`chip ${s.cls}`} title={s.text}>{fmt(r.maxJ, 0)}</span></td>
+            <td><b>{clean(r.net)}</b></td><td title={low ? 'Nicht alle Lasten sind bekannt, es kann mehr fließen' : undefined}>{low && '≥ '}{fA(r.totalCurrent)}</td><td>{fV(r.maxDrop)}</td><td>{fW(r.power)}</td>{temps && <td title={`auf ${temps.get(r.net)?.layer ?? '?'}, davon ${fmt(temps.get(r.net)?.amps ?? NaN, 1)} K durch Strom`}>{fmt(temps.get(r.net)?.max ?? NaN, 0)} °C</td>}<td><span className={`chip ${s.cls}`} title={s.text}>{fmt(r.maxJ, 0)}</span></td>
           </tr>) })}</tbody>
       </table>}
       {note && <BasisNote help="current" label={`${clean(note.net)}, größter Spannungsabfall`} value={note.maxDrop} unit={note.maxDrop < 0.1 ? 'mV' : 'V'} digits={note.maxDrop < 0.1 ? 1 : 2} scale={note.maxDrop < 0.1 ? 1000 : 1} basis={note.basis} />}
