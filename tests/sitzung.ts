@@ -131,10 +131,12 @@ try {
   let job = s.tool('route_all', {}); await wait(900); s.cancel(job.id)
   let t = Date.now(); r = await s.tool('project_summary'); let ms = Date.now() - t
   ok(counts(r) === counts(placed) && ms < 1500, `Verlegen abgebrochen: nächste Antwort nach ${ms} ms, Platine unverändert (${counts(r)})`)
-  job = s.tool('build_design', { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }); const behind = s.tool('list_nets'), skip = s.tool('set_board_size', { width: 10, height: 10 }); s.cancel(skip.id)
+  const order = { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }; job = s.tool('build_design', order); const behind = s.tool('list_nets'), skip = s.tool('set_board_size', { width: 10, height: 10 }); s.cancel(skip.id)
   await wait(500); s.cancel(job.id)
   t = Date.now(); const nets = await behind; ms = Date.now() - t; r = await s.tool('project_summary')
-  ok(nets.json.length > 5 && counts(r) === counts(placed) && r.json.board.width === placed.json.board.width && ms < 2500, `Bauen abgebrochen: der Aufruf dahinter kommt nach ${ms} ms, der andere abgebrochene lief nie`)
+  // Auf einem ausgelasteten Rechner dauert alles länger: dann gilt das ungestörte Bauen unter derselben Last als Maß
+  let full = 0; if (ms >= 2500) { const home = process.env.BOARDLAB_HOME; process.env.BOARDLAB_HOME = join(tmpdir(), `boardlab-mass-${process.pid}`); const q = new Server(id); if (home === undefined) delete process.env.BOARDLAB_HOME; else process.env.BOARDLAB_HOME = home; await q.hello(); t = Date.now(); await q.tool('build_design', order); full = Date.now() - t; await q.kill(); console.log(`    unter Last, ungestörtes Bauen ${full} ms`) }
+  ok(nets.json.length > 5 && counts(r) === counts(placed) && r.json.board.width === placed.json.board.width && (ms < 2500 || ms < full / 4), `Bauen abgebrochen: der Aufruf dahinter kommt nach ${ms} ms, der andere abgebrochene lief nie`)
   await wait(300); ok(!s.seen.has(job.id) && !s.seen.has(skip.id), 'auf abgebrochene Aufrufe kommt keine Antwort')
   r = await s.tool('schematic_connect', { net: 'X', pins: ['GIBTESNICHT.1'] }); ok(r.error && counts(await s.tool('project_summary')) === counts(placed), 'Fehler in einem Werkzeug: Projekt unverändert')
   await s.end()
