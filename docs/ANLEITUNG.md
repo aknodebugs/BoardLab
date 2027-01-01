@@ -3173,6 +3173,8 @@ Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Verlust
 
 Die Reihenfolge ist: Wert aus der Simulation, dann gerechnet aus Netzspannung, Strom und Datenblatt, zuletzt ein typischer Wert. Dein **eigener Wert** gilt immer vor allen anderen, auch 0. **↺** stellt auf berechnet zurück.
 
+Ist zum Bauteil ein **Datenblatt** geladen, gehen dessen Höchstwerte vor BoardLabs eigenen Daten; Datenblatt und Seite stehen dabei. Typische Werte zählen nie als Grenze. Widersprechen sich beide stark, rechnet BoardLab mit dem ungünstigeren Wert und nennt das unter **Prüfung** als Hinweis.
+
 - Eingeben kannst du Watt oder Ampere. Aus Ampere rechnet BoardLab Watt, wenn die Spannung bekannt ist.
 - Ein Netzstrom aus den Regeln gilt für ein Bauteil nur, wenn er wirklich hindurch muss. Für einen Zweig den Strom am Teilnetz vorgeben.
 - Ein typischer Wert ohne Bereich zählt im Ergebnis mit halb bis doppelt.

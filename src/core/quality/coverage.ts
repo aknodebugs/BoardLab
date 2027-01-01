@@ -11,7 +11,7 @@ import { catalogNote } from '../parts/catalog'
 import { ohmOf } from '../parts/resolve'
 import { openTopics, type OpenTopic } from '../review/openTopics'
 import { askFor, HIGH_RATING } from './asks'
-import { smallLoad } from './smallLoad'
+import { smallLoad, smallOutputs } from './smallLoad'
 
 /** Grenzen, die Schalter, Regler, Dioden und Spulen zerstören, wenn sie nicht stimmen */
 const LOAD = new Set(['derate-current', 'derate-isat', 'derate-regulator', 'derate-vds', 'derate-vce', 'derate-vin'])
@@ -53,9 +53,11 @@ const STAGE_IN = /^(PV(CC|DD|IN|BB)|V_?MM?|VMOT\w*|VBB|VPP)[A-D]?\d?$/i, STAGE_V
 /** Ausgang einer Leistungsstufe */
 const STAGE_OUT = /^([+-]?P?OUT\w{0,3}[+-]?|[+-]?OUT_?[LR]?[+-]?|O[1-4AB]|O[AB][12]|[ABUVW]OUT\d?|[UVW]|PH(ASE)?_?\w?|SW\d?|LX\d?|M[12][AB]?|[AB]O?[12]|[LR]OUT\w?|D[12]|DRAIN)$/i
 /** Bausteinart im Katalogtext (Warengruppen der Händler) oder in der Beschreibung des Bauteils */
-const STAGE_KIND = /motor ?(driver|treiber)|stepper|audio (power )?amplifier|class[- ]?[dt]\b|audio-?(verstärker|endstufe)|power amplifier|high[- ]?side|low[- ]?side (switch|driver)|(power distribution|load|intelligent power|smart power) switch|half[- ]?bridge|h[- ]?bridge|full[- ]?bridge|led (driver|treiber)|solid[- ]?state[- ]?relay|halbleiterrelais|photomos|\bSSR\b|triac/i
+const STAGE_KIND = /motor ?(driver|treiber)|stepper|audio (power )?amplifier|class[- ]?[dt]\b|audio-?(verstärker|endstufe)|power amplifier|high[- ]?side|low[- ]?side (switch|driver)|(power distribution|load|intelligent power|smart power) switch|half[- ]?bridge|h[- ]?bridge|full[- ]?bridge|led (driver|treiber)|solid[- ]?state[- ]?relay|halbleiterrelais|photomos|\bSSR\b|triac|darlington|transistor array|e-?fuse|electronic fuse|elektronische sicherung|hot[- ]?swap/i
 /** dieselbe Art am Typnamen: Baureihen, in denen es nur Leistungsstufen gibt (Motortreiber, Endstufen, Lastschalter, LED-Treiber mit eigenem Schalter, Halbleiterrelais) */
-const STAGE_NAME = /^(DRV8\d|DRV10\d|TMC\d{4}|TB6\d\d|A39\d\d|A4[49]\d\d|L29[3578]|L62\d\d|L647\d|MP65\d\d|BT[SNF]\d{4}|BTS\d{3}|V?NH\d[A-Z]?\d|VN[DHQIL]?\d[A-Z]?\d|IFX9\d|TLE(52|82|92)\d|TPA3\d|TAS5\d|TDA[27]\d{3}|LM(1875|3886|4780|4766|2876)|PAM8[49]\d|MAX98\d|STK\d|IRS20\d\dM|PT41\d\d|AL88\d\d|G3M|G3[NVA][ABM]|AQ[HVY]\d|CPC1\d|S2[01]2S)/i
+const STAGE_NAME = /^(DRV8\d|DRV10\d|TMC\d{4}|TB6\d\d|A39\d\d|A4[49]\d\d|L29[3578]|L62\d\d|L647\d|MP65\d\d|BT[SNF]\d{4}|BTS\d{3}|V?NH\d[A-Z]?\d|VN[DHQIL]?\d[A-Z]?\d|IFX9\d|TLE(52|82|92)\d|TPA3\d|TAS5\d|TDA[27]\d{3}|LM(1875|3886|4780|4766|2876)|PAM8[49]\d|MAX98\d|STK\d|IRS20\d\dM|PT41\d\d|AL88\d\d|G3M|G3[NVA][ABM]|AQ[HVY]\d|CPC1\d|S2[01]2S|U[LD]N2[058]\d\d|TBD62\d|TPS259\d|TPS2660|TPS2663|TPS25[92]\d|STEF\d)/i
+/** Bis zu diesem belegten Strom (A) je Ausgang ist auch ein Treiberbaustein nur ein kleiner Schalter, z. B. ein ULN2003A an Relaisspulen */
+const SMALL_OUT = 0.3
 type Part = LimitCtx['parts'][number]
 /** Baustein mit Leistungsstufe, zu dem keine Grenze bekannt ist: an seiner Art (Katalogtext, Beschreibung, Typname) oder an Versorgung und Ausgängen erkannt. Ohne Pinnamen entscheidet die Art allein */
 const darkStage = (c: LimitCtx, f: Part): boolean => {
@@ -63,7 +65,7 @@ const darkStage = (c: LimitCtx, f: Part): boolean => {
   const n = catalogNote(f), about = `${n?.category ?? ''} ${n?.descr ?? ''} ${f.descr ?? ''} ${f.props.Description ?? ''}`, name = [f.value, mpnOf(f.props), n?.mpn ?? ''].map(t => t.toUpperCase().replace(/[\s_-]/g, '')), kind = name.some(t => STAGE_NAME.test(t)) || STAGE_KIND.test(about) && !/gate.?driver|gate-?treiber|controller/i.test(about)
   // Ein Gate-Treiber steuert die Leistungsstufe nur: Die Last hängt an den Transistoren, und die zählen selbst
   if (drivesGate(c.board, f)) return false
-  if (kind) return c.nets(f).length > 1
+  if (kind) { const o = [...new Set(f.pads.filter(p => p.net > 0 && !c.gnd(p.net) && STAGE_OUT.test((c.roles(f).get(p.num) ?? '').replace(/[\s~{}]/g, ''))).map(p => p.net))]; return c.nets(f).length > 1 && !smallOutputs(c, f, o.filter(n => c.on(n).length > 1), SMALL_OUT) }
   if (!c.isIC(f)) return false
   const roles = c.roles(f), at = (re: RegExp) => [...new Set(f.pads.filter(p => p.net > 0 && !c.gnd(p.net) && re.test((roles.get(p.num) ?? '').replace(/[\s~{}]/g, ''))).map(p => p.net))], out = at(STAGE_OUT), leaves = out.some(n => c.on(n).some(q => q.f !== f && (isConnector(q.f) || /^(L|M|LS|SPK)\d/i.test(q.f.ref))))
   return leaves && (at(STAGE_IN).length > 0 || at(STAGE_VS).length > 0 && (POWER_CASE.test(f.lib) || f.pads.some(p => p.type === 'smd' && padArea(p) >= COOL_AREA)))

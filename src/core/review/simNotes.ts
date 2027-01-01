@@ -9,7 +9,7 @@ import type { Marks } from '../quality/settled'
 import type { BenchFinding } from './findings'
 
 /** Angaben einer Rechnung: Spannung je Quelle (V), Last je Netz (A oder Ω), geschlossene Schalter, Regler der Potis, Umgebung, ob Bausteine ihren Strom ziehen und ob mit Volllast */
-export interface SimGiven { volts: Record<string, number>; amps: Record<string, number>; ohms: Record<string, number>; closed: string[]; pots: Record<string, number>; ambient?: number; ics: boolean; max: boolean }
+export interface SimGiven { volts: Record<string, number>; amps: Record<string, number>; ohms: Record<string, number>; closed: string[]; pots: Record<string, number>; ambient?: number; ics: boolean; max: boolean; /** Innenwiderstand je Quelle (Ω) */ series: Record<string, number>; /** alles Übrige, was die Rechnung bekam, in fester Schreibweise: muss gleich sein */ more: string }
 export interface SimNote { ref: string; id: string; text: string; level: 'error' | 'warn'; /** Kennung der Schaltung am Teil */ key: string; given: SimGiven }
 export interface SimRun { found: SimNote[]; /** alle Teile, die in der Rechnung vorkamen */ parts: string[]; given: SimGiven; /** weicht von den Vorgaben des Projekts ab: nur ein Versuch */ trial?: string }
 
@@ -26,10 +26,13 @@ export const simNotes = (b: Board, l: readonly BenchFinding[], given: SimGiven):
   return g && (f.state === 'error' || f.state === 'warn') && f.area !== 'Kupfer' && f.area !== 'Firmware' ? [{ ref: g.ref, id: f.id, text: `${f.title}${f.limit ? `, ${f.limit}` : ''}`, level: f.state, key: circuitKey(b, g), given }] : []
 })
 const de = (v: number) => String(+v.toFixed(3)).replace('.', ',')
+/** Gleiche Angaben, gleicher Text: Felder sortiert, Leeres und 0 weggelassen */
+const plain = (v: unknown): string => Array.isArray(v) ? `[${v.map(plain).filter(Boolean).sort().join()}]`.replace(/^\[\]$/, '') : v && typeof v === 'object' ? (t => t && `{${t}}`)(Object.entries(v).map(([k, x]) => [k, plain(x)]).filter(([, x]) => x).map(([k, x]) => `${k}:${x}`).sort().join()) : v === undefined || v === null || v === 0 || v === '' ? '' : String(v)
 /** Angaben in einheitlicher Form; mehrere Lasten an einem Netz zählen zusammen */
-export function givenOf(o: { volts?: Iterable<[string, number]>; loads?: readonly { net: string; amp?: number; ohm?: number }[]; closed?: readonly string[]; pots?: Record<string, number>; ambient?: number; ics?: boolean; max?: boolean }): SimGiven {
-  const g: SimGiven = { volts: {}, amps: {}, ohms: {}, closed: [...new Set(o.closed ?? [])].sort(), pots: { ...o.pots }, ...(o.ambient !== undefined ? { ambient: o.ambient } : {}), ics: o.ics !== false, max: !!o.max }
+export function givenOf(o: { volts?: Iterable<[string, number]>; loads?: readonly { net: string; amp?: number; ohm?: number }[]; closed?: readonly string[]; pots?: Record<string, number>; ambient?: number; ics?: boolean; max?: boolean; series?: Iterable<[string, number | undefined]>; more?: unknown }): SimGiven {
+  const g: SimGiven = { volts: {}, amps: {}, ohms: {}, closed: [...new Set(o.closed ?? [])].sort(), pots: { ...o.pots }, ...(o.ambient !== undefined ? { ambient: o.ambient } : {}), ics: o.ics !== false, max: !!o.max, series: {}, more: plain(o.more) }
   for (const [n, v] of o.volts ?? []) if (Number.isFinite(v)) g.volts[netLeaf(n)] = v
+  for (const [n, r] of o.series ?? []) if (r) g.series[netLeaf(n)] = r
   for (const l of o.loads ?? []) { const n = netLeaf(l.net); if (l.amp !== undefined) g.amps[n] = (g.amps[n] ?? 0) + l.amp; else if (l.ohm) g.ohms[n] = 1 / ((g.ohms[n] ? 1 / g.ohms[n] : 0) + 1 / l.ohm) }
   return g
 }
@@ -49,7 +52,7 @@ export function offProject(b: Board, g: SimGiven): string | undefined {
 function covers(g: SimGiven, old: SimGiven): boolean {
   const near = (a: number | undefined, z: number) => a !== undefined && Math.abs(a - z) <= 0.02 * Math.abs(z) + 1e-6
   return Object.entries(old.volts).every(([n, v]) => near(g.volts[n], v)) && Object.entries(old.amps).every(([n, a]) => (g.amps[n] ?? 0) >= a * 0.999) && Object.entries(old.ohms).every(([n, r]) => (g.ohms[n] ?? Infinity) <= r * 1.001)
-    && g.closed.join() === old.closed.join() && Object.entries(old.pots).every(([n, v]) => near(g.pots[n], v)) && Object.keys(g.pots).length === Object.keys(old.pots).length && (old.ambient === undefined || g.ambient === undefined || g.ambient >= old.ambient) && (g.ics || !old.ics) && (g.max || !old.max)
+    && Object.entries(g.series).every(([n, r]) => r <= (old.series[n] ?? 0) * 1.001) && g.more === old.more && g.closed.join() === old.closed.join() && Object.entries(old.pots).every(([n, v]) => near(g.pots[n], v)) && Object.keys(g.pots).length === Object.keys(old.pots).length && (old.ambient === undefined || g.ambient === undefined || g.ambient >= old.ambient) && (g.ics || !old.ics) && (g.max || !old.max)
 }
 /** Ist der alte Befund mit dieser Rechnung erledigt? Sind seine Werte im Projekt überholt, zählt eine Rechnung, die an denselben Netzen die heutigen nimmt */
 const settles = (b: Board, r: SimRun, n: SimNote): boolean => {
@@ -69,7 +72,7 @@ export function mergeSim(b: Board, old: readonly SimNote[] | undefined, r: SimRu
 export function trialNote(b: Board, old: readonly SimNote[] | undefined, r: SimRun): string | undefined {
   if (r.trial) return `Versuch, nicht ins Gesamturteil übernommen: ${r.trial}. Gilt der Wert im Betrieb, mit set_net_voltage oder set_net_rules eintragen und neu rechnen.`
   const kept = (old ?? []).filter(n => r.parts.includes(n.ref) && !settles(b, r, n)); if (!kept.length) return undefined
-  const was = (g: SimGiven) => [...Object.entries(g.volts).map(([n, v]) => `${n} ${de(v)} V`), ...Object.entries(g.amps).map(([n, a]) => `Last ${n} ${de(a)} A`), ...Object.entries(g.ohms).map(([n, o]) => `Last ${n} ${de(o)} Ω`), ...g.closed.map(c => `${c} geschlossen`), ...(g.max ? ['Volllast'] : [])].join(', ')
+  const was = (g: SimGiven) => [...Object.entries(g.volts).map(([n, v]) => `${n} ${de(v)} V`), ...Object.entries(g.series).map(([n, r]) => `Innenwiderstand ${n} ${de(r)} Ω`), ...Object.entries(g.amps).map(([n, a]) => `Last ${n} ${de(a)} A`), ...Object.entries(g.ohms).map(([n, o]) => `Last ${n} ${de(o)} Ω`), ...g.closed.map(c => `${c} geschlossen`), ...(g.max ? ['Volllast'] : [])].join(', ')
   return `Versuch mit anderen oder milderen Angaben: Im Gesamturteil bleibt ${some(kept.map(n => n.text), 2)}, gerechnet mit ${was(kept[0].given) || 'den Spannungen nach Netznamen'}. Erledigt ist das erst mit gleichen oder strengeren Angaben; gilt ein kleinerer Strom, ihn mit set_net_rules eintragen und neu rechnen.`
 }
 const some = (l: string[], n = 4) => l.slice(0, n).join('; ') + (l.length > n ? ` und ${l.length - n} weitere` : '')
@@ -89,6 +92,6 @@ export function simState(b: Board, notes: readonly SimNote[] | undefined, told: 
   if (stale.length) risks.push({ key: 'Simulation nach der Änderung nicht neu gerechnet', single: true, text: `Simulation nach der Änderung nicht neu gerechnet: Vorher ${some(stale.map(n => n.text))}`, marks: Object.fromEntries(stale.map(n => [n.ref, 1])) })
   return { risks, confirm: tight.length ? [`Simulation, knappe Werte ansehen: ${some(tight, 5)}`] : [] }
 }
-const okGiven = (g: unknown): g is SimGiven => { const o = (g ?? {}) as SimGiven, num = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(v => typeof v === 'number' && Number.isFinite(v)); return num(o.volts) && num(o.amps) && num(o.ohms) && num(o.pots) && Array.isArray(o.closed) && o.closed.every(x => typeof x === 'string') && typeof o.ics === 'boolean' && typeof o.max === 'boolean' && (o.ambient === undefined || Number.isFinite(o.ambient)) }
+const okGiven = (g: unknown): g is SimGiven => { const o = (g ?? {}) as SimGiven, num = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(v => typeof v === 'number' && Number.isFinite(v)); return num(o.volts) && num(o.amps) && num(o.ohms) && num(o.pots) && num(o.series) && typeof o.more === 'string' && Array.isArray(o.closed) && o.closed.every(x => typeof x === 'string') && typeof o.ics === 'boolean' && typeof o.max === 'boolean' && (o.ambient === undefined || Number.isFinite(o.ambient)) }
 /** Aus einem geladenen Projekt: Unlesbares fällt weg */
 export const sanitizeSim = (raw: unknown): SimNote[] => { const s = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 600; return (Array.isArray(raw) ? raw as SimNote[] : []).filter(n => n && s(n.ref) && s(n.id) && s(n.text) && s(n.key) && (n.level === 'error' || n.level === 'warn') && okGiven(n.given)).slice(0, 120) }
