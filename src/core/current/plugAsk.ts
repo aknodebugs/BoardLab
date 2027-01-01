@@ -9,11 +9,26 @@ import { ampSay, powerTree, wattSay, type PowerTree, type TreeNode } from './tre
 const clean = (n: string) => n.replace(/^\//, ''), de = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
 const nameOf = (b: Board, r: PlugRow) => `${r.refs.join('+')} (${r.nets.map(n => clean(b.nets[n])).join('/')})`
 
-/** Schlüssel: Stecker (J1), Pin (J1.2), Netz (VIN), Schiene („=3V3") oder das Teil einer Rückfrage (T1) */
-export function applyPlugs(board: Board, said: Record<string, string>): Board {
+/** Zeilen, die ein Schlüssel meint: genauer Zeilenname („J1 (VIN)"), Pin, Netz, Stecker */
+function rowsFor(b: Board, rows: PlugRow[], key: string): PlugRow[] {
+  const exact = rows.filter(r => nameOf(b, r) === key.trim()); if (exact.length === 1) return exact
+  const net = clean(key), [ref, pin] = key.replace(/^#/, '').split('.'), f = pin ? b.footprints.find(x => x.ref === ref) : undefined, pad = f?.pads.find(p => p.num === pin)?.net
+  const hit = rows.filter(r => pad !== undefined ? r.nets.includes(pad) && r.refs.includes(ref) : r.nets.some(n => clean(b.nets[n]) === net)); return hit.length ? hit : rows.filter(r => r.refs.includes(ref))
+}
+/** Kürzester Name, unter dem eine Angabe genau diese Zeile trifft: Netz, Pin oder der ganze Zeilenname */
+function keyFor(b: Board, rows: PlugRow[], r: PlugRow): string {
+  const pins = r.refs.flatMap(ref => (b.footprints.find(f => f.ref === ref)?.pads ?? []).filter(p => p.num && r.nets.includes(p.net)).map(p => `${ref}.${p.num}`))
+  return [...r.nets.map(n => clean(b.nets[n])), ...pins].find(k => { const l = rowsFor(b, rows, k); return l.length === 1 && l[0] === r }) ?? nameOf(b, r)
+}
+/** Schlüssel: Stecker (J1), Pin (J1.2), Netz (VIN), Zeilenname („J1 (VIN)"), Schiene („=3V3") oder das Teil einer Rückfrage (T1).
+ *  probe: nur ausprobieren, ob eine Angabe angenommen wird, ohne selbst wieder Vorschläge auszuprobieren */
+export function applyPlugs(board: Board, said: Record<string, string>, probe = false): Board {
   let b: Board = { ...board, plugs: board.plugs ?? {} }; const asks = powerTree(b).questions
   for (const [key, text] of Object.entries(said)) {
-    const v = readPlugText(text), fail = (why: string): never => { throw new Error(`connectors: ${why}`) }; if (!v) throw new Error(`connectors: „${text}" bei ${key} ist nicht lesbar oder außerhalb des möglichen Bereichs. Beispiele: "12 V, 160 A", "10-14,4 V", "8 Ohm", "30 W", "nichts". Tausender ohne Punkt schreiben.`)
+    const fail = (why: string): never => { throw new Error(`connectors: ${why}`) }
+    /** Vorschläge zum Abschreiben. Genannt wird nur, was BoardLab an dieser Stelle auch annimmt */
+    const offer = (l: [string, string][], or = '') => { if (probe) return ''; const ok = l.filter(([k, t], i) => l.findIndex(x => x[0] === k && x[1] === t) === i).filter(([k, t]) => { try { applyPlugs(b, { [k]: t }, true); return true } catch { return false } }); return ok.length ? ` Möglich: ${ok.slice(0, 8).map(([k, t]) => `{${JSON.stringify(k)}: ${JSON.stringify(t)}}`).join(' oder ')}${ok.length > 8 ? ` und ${ok.length - 8} weitere` : ''}.` : or }
+    const v = readPlugText(text); if (!v) throw new Error(`connectors: „${text}" bei ${key} ist nicht lesbar oder außerhalb des möglichen Bereichs. Beispiele: "12 V, 160 A", "10-14,4 V", "8 Ohm", "30 W", "nichts". Tausender ohne Punkt schreiben.`)
     const rows = plugRows(b), names = (l: PlugRow[]) => l.map(r => r.nets.map(n => clean(b.nets[n])).join('/')).join(', ')
     if (key.startsWith('=')) { const n = b.nets.find(x => clean(x) === clean(key.slice(1))); if (!n || v.input.amps === undefined) return fail(`${key} braucht ein vorhandenes Netz und Ampere.`); b = setPlug(b, '=' + n, { amps: v.input.amps }); continue }
     // Strom, der in einen Akku oder eine andere Quelle hineinfließt: „>VBAT" oder „lädt J2"
@@ -22,36 +37,36 @@ export function applyPlugs(board: Board, said: Record<string, string>): Board {
       b = setPlug(b, '>' + b.nets[r.nets[0]], { amps: v.input.amps }); continue
     }
     const part = asks.find(q => q.key === `#${key.replace(/^#/, '')}` && !rows.some(r => r.key === q.key)); if (part) { const unit = part.units[0] === 'amps' ? 'amps' as const : 'watts' as const; if (v.input[unit] === undefined) return fail(`${key} braucht ${unit === 'amps' ? 'Ampere' : 'Watt'}. ${part.text}`); b = setPlug(b, part.key, { [unit]: v.input[unit] }); continue }
-    const net = clean(key), [ref, pin] = key.replace(/^#/, '').split('.'), pad = pin ? board.footprints.find(f => f.ref === ref)?.pads.find(p => p.num === pin)?.net : undefined
-    let hit = key.startsWith('#') && !v.volts && v.input.amps !== 0 ? rows.filter(r => r.key === key && rows.filter(x => x.refs.includes(ref) && x.role === 'last').length === 1) : []; if (!hit.length) hit = rows.filter(r => pad !== undefined ? r.nets.includes(pad) && r.refs.includes(ref) : r.nets.some(n => clean(b.nets[n]) === net)); if (!hit.length) hit = rows.filter(r => r.refs.includes(ref))
-    if (!hit.length) return fail(`${key} ist weder ein Stecker noch ein Netz an einem Stecker. Möglich: ${rows.filter(r => r.role === 'quelle' || r.role === 'last').map(r => nameOf(b, r)).join(', ') || 'keiner erkannt'}.`)
+    const whole = rows.filter(r => nameOf(b, r) === key.trim()), net = whole.length === 1 ? '' : clean(key), ref = whole.length === 1 ? whole[0].refs[0] : key.replace(/^#/, '').split('.')[0]
+    let hit = key.startsWith('#') && !v.volts && v.input.amps !== 0 ? rows.filter(r => r.key === key && rows.filter(x => x.refs.includes(ref) && x.role === 'last').length === 1) : []; if (!hit.length) hit = rowsFor(b, rows, key)
+    if (!hit.length) return fail(`${key} ist weder ein Stecker noch ein Netz an einem Stecker. Möglich: ${rows.filter(r => r.role === 'quelle' || r.role === 'last').map(r => keyFor(b, rows, r)).join(', ') || 'keiner erkannt'}.`)
     // Führen mehrere Stecker dieselbe Schiene nach außen, gilt die Angabe nur für den genannten
     const put = (r: PlugRow, q: typeof v.input) => { b = setPlug(b, r.key.startsWith('#') ? r.key : r.kind === 'schiene' && r.refs.length > 1 && clean(b.nets[r.nets[0]]) !== net ? '#' + ref : b.nets[r.nets[0]], q) }
-    const load = v.input.amps !== undefined || v.input.watts !== undefined || v.input.ohm !== undefined, want = v.input.role
-    if (want === 'masse' || want === 'signal') { if (hit.length > 1) return fail(`An ${key} gibt es mehrere Netze, bitte das Netz nennen: ${names(hit)}.`); put(hit[0], v.input); continue }
+    const each = (l: PlugRow[], t = text.trim()): [string, string][] => l.map(r => [keyFor(b, rows, r), t]), load = v.input.amps !== undefined || v.input.watts !== undefined || v.input.ohm !== undefined, want = v.input.role
+    if (want === 'masse' || want === 'signal') { if (hit.length > 1) return fail(`An ${key} gibt es mehrere Netze, bitte das Netz nennen: ${names(hit)}.${offer(each(hit))}`); put(hit[0], v.input); continue }
     // An Masse ist nichts einzutragen, damit bleibt am einfachsten Stecker genau ein Netz übrig
     const live = hit.filter(r => r.role !== 'masse'); if (!live.length) return fail(`${key} liegt an Masse, dort ist nichts einzutragen.`)
     const src = live.filter(r => r.role === 'quelle'), out = live.filter(r => r.role === 'last'), rest = live.filter(r => r.role === 'signal'), first = (l: PlugRow[]) => l.length > 1 && l.some(r => r.main) ? l.filter(r => r.main) : l
     // Volt meint die Versorgung, wenn der Stecker eine hat. An einer Lastzeile ist es die Nennspannung der Last und ändert die Rolle nicht.
     // Ampere, Watt und Ohm meinen die Last; Grenze der Quelle sind sie nur, wenn der Stecker allein als Versorgung feststeht
     const l = want === 'quelle' ? src.length ? src : first(live) : want === 'last' ? out.length ? first(out) : live : v.volts && src.length ? src : out.length ? first(out) : src.length ? src : rest
-    // „nichts“ gilt für alle Ausgänge des Steckers
-    if (v.input.amps === 0 && !v.volts && !want && out.length > 1 && l !== src) { out.forEach(r => put(r, { ...v.input, ...(r.input.role ? { role: r.input.role } : {}) })); continue }
+    // „nichts“ gilt für alle Anschlüsse des Steckers, an denen etwas hängen könnte
+    if (v.input.amps === 0 && !v.volts && !want && l !== src && (out.length || rest.length) > 1) { (out.length ? out : rest).forEach(r => put(r, { ...v.input, ...(r.input.role || r.role === 'signal' ? { role: r.input.role ?? 'last' as const } : {}) })); continue }
     const pair = v.volts && src === l && l.length === 2 && l[0].volts && l[1].volts && Math.sign(l[0].volts.nom) !== Math.sign(l[1].volts.nom)
     if (l.length > 1 && v.each && l !== src && load) { l.forEach(r => put(r, { ...v.input, ...(r.input.role || r.role === 'signal' ? { role: 'last' as const } : {}), ...(v.volts ? { volts: v.volts[1] } : {}) })); continue }
-    if (l.length > 1 && !pair) return fail(`An ${key} gibt es mehrere Möglichkeiten, bitte das Netz nennen: ${names(l)}.${l !== src && load ? ` Gilt der Wert für jeden Ausgang einzeln, "je ${text.trim()}" schreiben.` : ''}`)
+    if (l.length > 1 && !pair) return fail(`An ${key} gibt es mehrere Möglichkeiten, bitte das Netz nennen: ${names(l)}.${l !== src && load && !v.each ? `${offer([[key, `je ${text.trim()}`]]) && ' Gilt der Wert für jeden Ausgang einzeln, "je" davor schreiben.'}` : ''}${offer([...each(l), ...(l !== src && load && !v.each ? [[key, `je ${text.trim()}`] as [string, string]] : []), ...(load ? [] : each(live, `${text.replace(/\b(?:last|load)\b/gi, '').trim()} Versorgung`))], ' Zu einer Last gehören A, W oder Ohm, zu einer Versorgung V.')}`)
     for (const r of l) {
       const n = b.nets[r.nets[0]], feed = want === 'quelle' || want !== 'last' && (r.role === 'quelle' || !!v.volts && !load && (r.key.startsWith('#') || r.title.startsWith('Klemme hinter')) || r.role === 'signal' && !!v.volts)
       if (!feed) {
         // „Last 2 A“ an einer nur vermuteten Versorgung macht sie zur Last, solange ein anderer Anschluss die Platine speisen kann
         if (r.role === 'quelle' && want === 'last' && load && rows.some(x => x !== r && x.volts && !x.nets.includes(r.nets[0]))) { put(r, { ...v.input, role: 'last', ...(v.volts ? { volts: v.volts[1] } : {}) }); continue }
-        if (r.role === 'quelle') return fail(`${key} ist nach der Schaltung die Versorgung. Soll dort eine Last hängen, zuerst "Last" beim Netz ${names([r])} wählen und die Versorgung an einem anderen Stecker nennen.`)
+        if (r.role === 'quelle') return fail(load ? `${key} (${names([r])}) ist nach der Schaltung die Versorgung. Soll dort eine Last hängen, zuerst die Spannung an dem Stecker angeben, der die Platine speist, danach diese Angabe noch einmal.${offer(each(live.filter(x => x === r), text.replace(/\b(?:last|load)\b/gi, '').trim()))}` : `${key} (${names([r])}) ist nach der Schaltung die Versorgung, zu einer Last fehlen A, W oder Ohm.${offer(each([r], text.replace(/\b(?:last|load)\b/gi, '').trim()))}`)
         // Nur die Spannung der Last, der Strom steht schon da: Antwort auf die Frage nach einem regelnden Transistor
         if (!load && v.volts && hasLoad(r.input)) { put(r, { ...r.input, volts: v.volts[1] }); continue }
-        if (!load) return fail(`${key} (${names([r])}) gilt als Ausgang: ${r.why}. Dort zählt die Last in A, W oder Ohm. Speist der Stecker die Platine, "${text.trim()} Versorgung" schreiben.`)
+        if (!load) return fail(`${key} (${names([r])}) gilt als Ausgang: ${r.why}. Dort zählt die Last in A, W oder Ohm. Speist der Stecker die Platine, "Versorgung" dazuschreiben.${offer(each([r], `${text.trim()} Versorgung`))}`)
         put(r, { ...v.input, ...(r.role === 'signal' || want ? { role: 'last' as const } : r.input.role ? { role: r.input.role } : {}), ...(v.volts ? { volts: v.volts[1] } : {}) }); continue
       }
-      if (load && !v.volts && !want && r.unsure) return fail(`${key} (${names([r])}) gilt als Versorgung, sicher ist das nicht. Hängt dort eine Last, "Last ${text.trim()}" schreiben; ist es die Grenze der Quelle, "Versorgung ${text.trim()}".`)
+      if (load && !v.volts && !want && r.unsure) return fail(`${key} (${names([r])}) gilt als Versorgung, sicher ist das nicht. "Last" davor heißt, dort hängt eine Last; "Versorgung" heißt, es ist die Grenze der Quelle.${offer([...each([r], `Last ${text.trim()}`), ...each([r], `Versorgung ${text.trim()}`)])}`)
       if (v.input.ohm !== undefined) return fail(`${key} ist nach der Schaltung die Versorgung, Ohm gibt es nur an einer Last.`)
       const bridge = b.footprints.some(f => f.pads.length >= 4 && /^(BR|D|CR)\d/.test(f.ref) && f.pads.some(p => p.net === r.nets[0]))
       if (v.ac && r.kind !== 'netz' && !bridge) return fail(`${key}: Wechselspannung an ${names([r])}, dort hängt aber kein Gleichrichter und kein Netzteil. Direkt an Netzspannung geschaltete Lasten (Dimmer, Triac, Relais) rechnet BoardLab nicht aus den Steckern; Strom und Verluste dort in der Stufe Experte eintragen. Ist Gleichspannung gemeint, ohne AC schreiben.`)

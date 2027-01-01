@@ -3,6 +3,7 @@
 import type { Board } from '../core/model'
 import { prepare, describe, runTraces, decimate, acSweep, loopGains, operatingPoint, powerByPart, startup, sweep, type SimSetup } from '../core/sim/service'
 import type { Basis } from '../core/calc/basis'
+import { cuts } from './fit'
 import { givenOf, offProject, simNotes, type SimRun } from '../core/review/simNotes'
 import { faultAnalysis, monteCarlo, METRIC_TEXT, type Metric, type Probe, type Spec } from '../core/sim/analysis'
 import { toSpice } from '../core/sim/netlist'
@@ -141,13 +142,13 @@ export function simFaults(board: Board, a: SimFaultArgs) {
   const fa = faultAnalysis(tr.netlist, spec, { rel: a.band_percent !== undefined ? a.band_percent / 100 : undefined, min: a.min, max: a.max, only: a.only, values, tol: a.tolerances_percent ? Object.fromEntries(Object.entries(a.tolerances_percent).map(([k, v]) => [k, v / 100])) : undefined })
   const lim = Math.max(1, Math.min(200, a.limit ?? 40))
   // Fälle ohne Ergebnis sind weder in Ordnung noch ein gerechneter Fehler: eigene Liste
-  const out = fa.rows.filter(x => x.outside && !x.unknown), open = fa.rows.filter(x => x.unknown)
+  const out = fa.rows.filter(x => x.outside && !x.unknown), open = fa.rows.filter(x => x.unknown), k = cuts(), MORE = 'größeres limit (höchstens 200) oder only mit Bezeichnern'
   return {
     note: HONEST,
     quantity: `${fa.label} – ${METRIC_TEXT[metric]}`, unit: fa.unit, nominal: r(fa.nominal), allowed_range: { min: r(fa.lo), max: r(fa.hi) },
     faults_checked: fa.checked, faults_outside_range: out.length,
-    outside_range: out.slice(0, lim).map(x => ({ ref: x.ref, fault: x.text, value: r(x.value), change: r(x.delta), change_percent: r(x.deltaRel * 100, 4), ...(x.note ? { note: x.note } : {}) })),
-    not_solvable: open.length, not_solvable_cases: open.slice(0, lim).map(x => ({ ref: x.ref, fault: x.text, reason: x.note })),
+    outside_range: k.take('outside_range', out, lim, MORE).map(x => ({ ref: x.ref, fault: x.text, value: r(x.value), change: r(x.delta), change_percent: r(x.deltaRel * 100, 4), ...(x.note ? { note: x.note } : {}) })),
+    not_solvable: open.length, not_solvable_cases: k.take('not_solvable_cases', open, lim, MORE).map(x => ({ ref: x.ref, fault: x.text, reason: x.note })), ...k.out(),
     within_range: fa.rows.length - out.length - open.length, basis: basisOf(fa.basis),
     peaks: (() => { const v = fa.rows.filter(x => !x.unknown && Number.isFinite(x.value)).map(x => x.value); return v.length ? { low: r(Math.min(...v)), high: r(Math.max(...v)) } : null })(), ...judge(board, a, prep),
     not_faultable: fa.skipped,

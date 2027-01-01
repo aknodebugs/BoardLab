@@ -180,14 +180,14 @@ export function schematicApply(s: Session, a: SchematicArgs) {
         if (print.changed.length) notes.push(`Aufdruck angepasst: ${print.changed.join('; ')}.`)
         if (print.missing.length) notes.push(`Aufdruck fehlt noch: ${print.missing.join('; ')}.`)
       }
-      board = { placed: r.placed.length, ...(r.missing_footprint.length ? { missing_footprint: r.missing_footprint.map(m => m.ref) } : {}), ...(r.pins_without_pad.length ? { pins_without_pad: r.pins_without_pad.slice(0, 30) } : {}), ...(r.different_footprint_on_board.length ? { different_footprint_on_board: r.different_footprint_on_board } : {}) }
+      board = { placed: r.placed.length, ...(r.missing_footprint.length ? { missing_footprint: r.missing_footprint.map(m => m.ref) } : {}), ...(r.pins_without_pad.length ? { pins_without_pad: r.pins_without_pad.slice(0, 30), ...(r.pins_without_pad.length > 30 ? { shortened: [{ field: 'pins_without_pad', total: r.pins_without_pad.length, returned: 30, next: 'zuerst diese beheben, dann sync_to_board' }] } : {}) } : {}), ...(r.different_footprint_on_board.length ? { different_footprint_on_board: r.different_footprint_on_board } : {}) }
     }
     const { nl, m } = open(), errs = nl.issues.filter(i => i.level === 'error').map(i => i.text), single = nl.nets.filter(n => n.named && n.pins.length === 1).map(n => `${n.name} (nur ${n.pins[0].ref}.${n.pins[0].num})`)
     const warn = nl.issues.filter(i => i.level === 'warn' && !/ist nicht angeschlossen|hat nur einen Anschluss/.test(i.text)).map(i => i.text)
     return {
       ...(added.length ? { added: added.length } : {}), ...(changed.length ? { changed: [...new Set(changed)] } : {}), ...(gone.length ? { removed: gone } : {}), parts: nl.parts.length, nets: nl.nets.filter(n => n.pins.length > 1).length,
       open_pins: Object.fromEntries([...m].sort((x, y) => natural(x[0], y[0])).map(([r, p]) => [r, p.map(q => q.num + (q.name ? '=' + q.name : '')).join(', ')])),
-      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20) } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}), ...(board ? { board } : {}),
+      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20), ...(warn.length > 20 ? { shortened: [{ field: 'warnings', total: warn.length, returned: 20, next: 'run_checks nach dem Beheben' }] } : {}) } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}), ...(board ? { board } : {}),
       next: errs.length ? 'Fehler (errors) beheben, dann weiter.' : m.size ? 'open_pins anschließen oder über nc freigeben ("U1.*" = alle übrigen von U1), danach set_net_rules und place_parts.' : 'Alle Pins sind belegt oder freigegeben. Weiter mit set_net_rules (Ströme, Paare), dann place_parts oder auto_place.'
     }
   })
@@ -296,7 +296,9 @@ export function keepCurrents(b: Board, was: Map<string, number>, nets: string[])
   return b
 }
 export interface NetRuleArgs { rules: { nets: string[]; current?: number; width?: number; clearance?: number; via_drill?: number; via_diameter?: number; name?: string; inner_clearance?: number; pair_gap?: number; pair_skew?: number; pour?: string[]; color?: string; remove?: boolean }[]; dry_run?: boolean }
-export function setNetRulesTool(s: Session, a: NetRuleArgs) {
+export function setNetRulesTool(s: Session, q: Partial<NetRuleArgs> & { /** Kurzform: nur Dauerströme, je Netz */ currents?: Record<string, number> }) {
+  const a: NetRuleArgs = { ...q, rules: [...(q.rules ?? []), ...Object.entries(q.currents ?? {}).map(([n, current]) => ({ nets: [n], current }))] }
+  if (!a.rules.length) throw new Error('rules oder currents angeben, z. B. currents {"VIN": 3, "5V": 1.2}.')
   // Breite, Strom und Paare sind Vorgaben fürs Prüfen; eine Fläche ist Kupfer, und das entsteht bei einem EasyEDA-Projekt dort
   if (a.rules.some(r => r.pour?.length) && s.easyLock?.('add_pour')) throw new Error('Nichts geändert: Diese Platine gehört zu EasyEDA. Flächen dort anlegen (easyeda_board pours), danach easyeda_check. Breite, Strom und Paare gehen hier ohne pour.')
   return whole(s, a.dry_run, () => {
