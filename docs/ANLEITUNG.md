@@ -2419,7 +2419,7 @@ Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder beste
 - **Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.
 - **Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.
 
-Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest.
+Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest. Dasselbe gilt für Bauteile, die in der Schaltungssimulation überlastet sind, und für Änderungen an ihrer Schaltung.
 
 **Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.
 

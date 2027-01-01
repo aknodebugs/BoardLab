@@ -1339,7 +1339,7 @@ export const TOPICS: HelpTopic[] = [
         '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.',
         '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
       ] },
-      { p: 'Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest.' },
+      { p: 'Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest. Dasselbe gilt für Bauteile, die in der Schaltungssimulation überlastet sind, und für Änderungen an ihrer Schaltung.' },
       { p: '**Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
       { p: 'Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.' },
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },

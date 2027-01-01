@@ -94,7 +94,8 @@ import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@co
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
-import { measuredOf, mergeMeasured, type Measured } from '@core/current/measured'
+import type { SimRun } from '@core/review/simNotes'
+import { addFresh, measuredOf, mergeMeasured, type Fresh } from '@core/current/measured'
 import { noEnd, type FlowRun } from './flowRun'
 import { heatState, tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
@@ -300,7 +301,7 @@ export function App() {
   /** letzter gemeinsamer Lauf (core/current/coupled.ts), auch wenn es keinen Endzustand gibt */
   const [flowRes, setFlowRes] = useState<FlowRun | null>(null)
   /** engste Stellen und zu heiße Teile der Rechnungen zu diesem Projekt, mit der Kennung des Kupfers von damals (core/current/measured.ts). Eine Änderung verwirft sie nicht: Im Urteil heißen sie dann „nicht neu gerechnet“ */
-  const [flowSeen, setFlowSeen] = useState<Measured | null>(null)
+  const [flowSeen, setFlowSeen] = useState<Fresh | null>(null)
   const [runKind, setRunKind] = useState<RunKind>('zusammen')
   /** laufende Rechnung und die letzte mit Wärme; again wird mit dem nächsten Stand der Platine neu gestartet */
   const running = useRef<RunKind | null>(null), lastRun = useRef<RunKind | null>(null), again = useRef<RunKind | null>(null)
@@ -999,12 +1000,12 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, r.coupled, Object.keys(powers))) ?? null); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(old => addFresh(old, measuredOf(board, r.coupled, Object.keys(powers)))); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, { results, temps: [], converged: true })) ?? null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(old => addFresh(old, measuredOf(board, { results, temps: [], converged: true }))); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
@@ -1748,6 +1749,7 @@ export function App() {
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
+  const onJudged = useCallback((ran: SimRun) => setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran })), [])
   const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen) } : board, [board, flowSeen])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
@@ -2124,7 +2126,7 @@ export function App() {
                 kz={board.thermalMeasure?.calib && result?.model === 'lagen' ? { value: board.thermalMeasure.calib.kz, calibrated: board.thermalMeasure.calib.n } : undefined}
                 measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}
-            {tab === 'measure' && <Workbench key={proj} board={board} lib={lib} ambient={settings.ambient} onChange={preview ? undefined : editBoard} undo={preview ? undefined : undo} redo={preview ? undefined : redo} showPart={r => { setSelected(r); viewer.current?.focus(r) }}
+            {tab === 'measure' && <Workbench key={proj} board={board} onJudged={onJudged} lib={lib} ambient={settings.ambient} onChange={preview ? undefined : editBoard} undo={preview ? undefined : undo} redo={preview ? undefined : redo} showPart={r => { setSelected(r); viewer.current?.focus(r) }}
               switches={{ closed: simCfg.closed, toggle: toggleSwitch }} gehe={gehe}
               onSources={(own, gone) => setSimCfg(c => { const ext = { ...c.ext }; for (const n of gone) delete ext[n]; for (const [n, value] of Object.entries(own)) ext[n] = { role: 'source', value }; return { ...c, ext } })}
               goCopper={() => { setFlowView('strom'); setTab('flow') }} goHeat={() => { setFlowView('waerme'); setTab('flow') }}
