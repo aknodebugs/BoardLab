@@ -11,6 +11,11 @@
 /** In der Reihenfolge, in der sie im Fenster stehen: nach dem Alphabet */
 export const CLIENT_IDS = ['antigravity', 'codex', 'code', 'desktop', 'cursor', 'gemini', 'lmstudio', 'vscode'] as const
 export type ClientId = typeof CLIENT_IDS[number]
+/**
+ * LM Studio führt nur Modelle auf dem eigenen Rechner aus. Die finden zu wenig Fehler und melden zu viele falsche, deshalb bietet BoardLab das
+ * Programm nicht mehr an. Wer es in einer früheren Fassung verbunden hat, sieht den Eintrag weiter und kann ihn trennen.
+ */
+export const offered = (id: ClientId, state?: string): boolean => id !== 'lmstudio' || state !== undefined && state !== 'free'
 
 export interface ClientText {
   /** Überschrift */
@@ -58,7 +63,7 @@ export const CLIENT: Record<ClientId, ClientText> = {
     next: 'Beende jetzt die Gemini CLI und starte sie neu. In einem Ordner, dem du dort noch nicht vertraust, startet sie keine Zusatzprogramme; „/mcp“ zeigt, ob BoardLab verbunden ist.'
   },
   lmstudio: {
-    name: 'LM Studio', who: 'LM Studio', what: 'KI-Modelle auf dem eigenen Rechner. Das Modell muss Werkzeuge benutzen können und braucht viel Kontext, denn BoardLab bringt eine lange Werkzeugliste mit.', absent: LOOK, into: 'in LM Studio', from: 'aus LM Studio', known: /lm[-_ ]?studio/i,
+    name: 'LM Studio', who: 'LM Studio', what: 'Noch aus einer früheren Fassung verbunden. Für Modelle auf dem eigenen Rechner empfehlen wir BoardLab nicht: Sie übersehen zu viele Fehler. Verbinde lieber eine starke KI wie ChatGPT, Claude, Gemini oder Copilot.', absent: LOOK, into: 'in LM Studio', from: 'aus LM Studio', known: /lm[-_ ]?studio/i,
     next: 'Starte LM Studio neu und schalte BoardLab dort im Gespräch bei den Werkzeugen ein. Die Werkzeugliste passt nur in ein großes Kontextfenster.'
   },
   vscode: {

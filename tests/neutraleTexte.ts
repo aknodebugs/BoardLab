@@ -12,7 +12,7 @@ const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); el
 const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(d, e.name)) : /\.tsx?$/.test(e.name) ? [join(d, e.name).replace(/\\/g, '/')] : [])
 
 /** Hier geht es um das genannte Programm selbst */
-const OWN = /^src\/(net\/kiProgramme|main\/claudeConnect|main\/claudeIpc|main\/assistant|assistant\/claude|assistant\/hardware|update\/release)\.ts$/
+const OWN = /^src\/(net\/kiProgramme|main\/claudeConnect|main\/claudeIpc|main\/assistant|assistant\/claude|update\/release)\.ts$/
 /** So darf der Name vorkommen: als Produktname oder in einer Aufzählung von mindestens drei Programmen */
 const FINE = [/Claude[- ](?:Code|Desktop|Abo|Konto|App|Erweiterung|Modell)/g, /BoardLab-Claude/g, /(?:(?:ChatGPT|Claude|Gemini(?: CLI)?|Copilot|Codex|Antigravity|Cursor)(?:, | und )){2,}\w+/g, /chatgpt openai codex claude/g, /Claude(?: ·| Sonnet| Opus| Haiku)|Claude über dein Abo|Assistent mit Claude|\*\*Claude\*\*, benutzt der Assistent|Mit Claude geht der Chat hier nur/g]
 /** Einzelne Stellen, an denen genau dieses Programm gemeint ist */

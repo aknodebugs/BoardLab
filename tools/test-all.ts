@@ -1,6 +1,6 @@
 // Führt alle Testdateien unter tests/ aus, jede in einem eigenen Prozess, mehrere gleichzeitig.
-//   npm test                 alle Tests ohne Netz und ohne lokales Sprachmodell
-//   npm test -- --alle       auch die Tests, die Internet oder Ollama brauchen
+//   npm test                 alle Tests ohne Netz
+//   npm test -- --alle       auch die Tests, die Internet brauchen
 //   npm test -- drc pour     nur diese Tests (Name ohne .ts)
 //   npm test -- --json x.json  Ergebnis zusätzlich als JSON
 //   npm test -- --streng     auch dann Rückgabe 1, wenn ein Teil übersprungen wurde, der auf jedem Rechner laufen müsste
@@ -17,8 +17,8 @@ import { killTree } from '../src/net/programs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Tests mit besonderen Voraussetzungen. 'netz': Internet (LCSC, GitHub …), 'ollama': laufender Ollama-Server. */
-const NEEDS: Record<string, 'netz' | 'ollama'> = {
+/** Tests mit besonderen Voraussetzungen. 'netz': Internet (LCSC, GitHub …) */
+const NEEDS: Record<string, 'netz'> = {
   online: 'netz', datenblaetterNetz: 'netz',
 }
 /** Zeitgrenze je Test in Sekunden (Standard 300) */

@@ -99,15 +99,6 @@ contextBridge.exposeInMainWorld('boardlab', {
     stop: (): Promise<void> => ipcRenderer.invoke('chat:stop'),
     answer: (id: string, text: string): Promise<void> => ipcRenderer.invoke('chat:answer', id, text),
     onEvent: (cb: (ev: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on('chat:event', h); return () => { ipcRenderer.removeListener('chat:event', h) } },
-    // Lokale KI einrichten: Rechner prüfen, Ollama installieren/starten, Modell laden
-    localInfo: (): Promise<unknown> => ipcRenderer.invoke('local:info'),
-    localSetup: (model: string): Promise<unknown> => ipcRenderer.invoke('local:setup', model),
-    localCancel: (): Promise<void> => ipcRenderer.invoke('local:cancel'),
-    onLocalProgress: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('local:progress', h); return () => { ipcRenderer.removeListener('local:progress', h) } },
-    tune: (choice: string): Promise<unknown> => ipcRenderer.invoke('local:tune', choice),
-    tuneStop: (): Promise<void> => ipcRenderer.invoke('local:tuneStop'),
-    tuneState: (): Promise<unknown> => ipcRenderer.invoke('local:tuneState'),
-    tuneForget: (key: string): Promise<void> => ipcRenderer.invoke('local:tuneForget', key),
     entwurfStart: (text: string, choice: string, folder?: string): Promise<unknown> => ipcRenderer.invoke('entwurf:start', text, choice, folder),
     entwurfAnswer: (id: string, text: string): Promise<void> => ipcRenderer.invoke('entwurf:answer', id, text),
     entwurfNote: (text: string): Promise<boolean> => ipcRenderer.invoke('entwurf:note', text),
@@ -118,17 +109,10 @@ contextBridge.exposeInMainWorld('boardlab', {
     onEntwurfProgress: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('entwurf:progress', h); return () => { ipcRenderer.removeListener('entwurf:progress', h) } },
     onEntwurfAsk: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('entwurf:ask', h); return () => { ipcRenderer.removeListener('entwurf:ask', h) } },
     wissenState: (): Promise<unknown> => ipcRenderer.invoke('wissen:state'),
-    wissenLearn: (choice: string, mode: string): Promise<unknown> => ipcRenderer.invoke('wissen:learn', choice, mode),
-    wissenStop: (): Promise<void> => ipcRenderer.invoke('wissen:stop'),
     wissenAdd: (title: string, text: string): Promise<unknown> => ipcRenderer.invoke('wissen:add', title, text),
     wissenCorrect: (question: string, answer: string, correction: string): Promise<unknown> => ipcRenderer.invoke('wissen:correct', question, answer, correction),
     wissenRemove: (id: string): Promise<void> => ipcRenderer.invoke('wissen:remove', id),
-    wissenSearch: (q: string): Promise<unknown> => ipcRenderer.invoke('wissen:search', q),
-    wissenForget: (model: string): Promise<void> => ipcRenderer.invoke('wissen:forget', model),
-    wissenPullEmbed: (): Promise<unknown> => ipcRenderer.invoke('wissen:pullEmbed'),
-    onWissenProgress: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('wissen:progress', h); return () => { ipcRenderer.removeListener('wissen:progress', h) } },
-    onWissenPull: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('wissen:pull', h); return () => { ipcRenderer.removeListener('wissen:pull', h) } },
-    onTuneProgress: (cb: (p: unknown) => void) => { const h = (_e: unknown, p: unknown) => cb(p); ipcRenderer.on('local:tuneProgress', h); return () => { ipcRenderer.removeListener('local:tuneProgress', h) } }
+    wissenSearch: (q: string): Promise<unknown> => ipcRenderer.invoke('wissen:search', q)
   },
   // Update von GitHub: suchen, laden, prüfen, installieren (Ablauf und Zugang liegen im Hauptprozess)
   update: {

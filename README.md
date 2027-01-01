@@ -22,19 +22,20 @@ Tests), [Stand und Grenzen](#stand) und der [Härtetest des Entwurfs](docs/HAERT
    *Strom & Wärme* (Ströme, Erwärmung) → *Prüfung* (Fertigung, Schaltung, Strom) →
    *Stückliste & Export* (Gerber-ZIP, Stückliste mit Preisen). **F1** erklärt jederzeit, was unter der Maus liegt.
 3. **Neue Platine aus einem Satz:** im Assistenten unten links das Platinen-Symbol in seiner Kopfzeile anklicken –
-   mit eingerichteter KI steht dort auch der Knopf *Neue Platine entwerfen …*. Zum Ausprobieren am einfachsten
+   ist Claude Code angemeldet, steht dort auch der Knopf *Neue Platine entwerfen …*. Zum Ausprobieren am einfachsten
    **ohne KI** (der Auftrag wird dann nach Stichworten gelesen, z. B. „ESP32 mit CAN-Bus, zwei Relais-Ausgängen und
-   24 V“); alternativ mit einem lokalen Modell (Ollama, Einrichtung per Klick) oder einem Claude-Abo. Es entstehen
+   24 V“). Mehr kann eine starke KI, die du über *KI verbinden (MCP)* anschließt: ChatGPT, Claude, Gemini, Copilot
+   und andere. Es entstehen
    Schaltplan, Platine, Bewertung und Fertigungsordner; bestellt wird nichts.
 4. **Eigene Platinen:** *Platine öffnen …* liest die Formate aus der [Tabelle unten](#lesbare-formate).
 
 Was ohne Zusatz läuft und was nicht: Mitgeliefert ist eine **Grundbibliothek** mit den Bauteilen der Schaltungsbausteine
 und des Entwurfs. Für die ganze KiCad-Bibliothek (rund 23.000 Symbole, 15.000 Footprints, 3D-Modelle) siehe
-[Bauteilbibliothek](#bauteilbibliothek-srccorelibrarykicadlibts) (braucht Git und den Quellcode). Der Assistent mit
-Claude braucht ein Claude-Abo und Claude Code (steckt in der Claude-Desktop-App oder einzeln installiert); ein
-Gespräch mit echter Anmeldung ist nicht Teil der automatischen Tests. Das lokale Modell läuft am besten ab etwa
-8 GB Grafikspeicher (Qwen3 8B), mit weniger geht Qwen3 4B, ohne Grafikkarte nur langsam auf dem Prozessor; die
-Messwerte unten gelten für Qwen3 14B (rund 11 GB) auf einer RTX 5080.
+[Bauteilbibliothek](#bauteilbibliothek-srccorelibrarykicadlibts) (braucht Git und den Quellcode). Zum Prüfen und Entwerfen
+mit KI braucht es ein KI-Programm, das MCP kann, und dein Konto dort. Der Chat direkt in BoardLab geht nur, wenn Claude Code
+auf dem Rechner schon mit dem Claude-Abo angemeldet ist; ein Gespräch mit echter Anmeldung ist nicht Teil der automatischen
+Tests. Modelle auf dem eigenen Rechner bietet BoardLab nicht an: In einer Messung fand eines davon 3 von 16 versteckten
+Fehlern und meldete 20 falsche.
 
 Weiter: [Stand und Grenzen](#stand) · [Aufbau des Codes](#aufbau) · [Aus dem Quellcode starten](#aus-dem-quellcode-starten) ·
 [Entstehung und Lizenz](#entstehung-und-lizenz)
@@ -107,16 +108,16 @@ Mehr: [Anleitung → Offene Verbindungen fertig verlegen lassen](docs/ANLEITUNG.
 
 ### Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – fragt nach, baut, bewertet sich selbst
 
-| Fertig: Urteil, Layoutnote, Abdeckung des Auftrags, Fertigungsdaten (Lauf ohne Sprachmodell, das gewünschte Ethernet fehlt im Baukasten) | Das Ergebnis im Layout (anderer Lauf, mit lokalem Modell: 4 Lagen, GND innen) |
+| Fertig: Urteil, Layoutnote, Abdeckung des Auftrags, Fertigungsdaten (Lauf ohne Sprachmodell, das gewünschte Ethernet fehlt im Baukasten) | Das Ergebnis im Layout (4 Lagen, GND innen) |
 |---|---|
 | ![Entwurfsfenster mit acht Phasen, Urteil „Fast fertig“, Layoutnote, Teilnoten und „Auftrag abgedeckt“ mit dem nicht umgesetzten Ethernet](docs/img/assistant-entwurf.jpg) | ![Vom Assistenten entworfene ESP32-Platine mit CAN und zwei Lastausgängen](docs/img/assistant-entwurf-board.jpg) |
 
 - **Ein Satz genügt:** „ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, 24 V von der Hutschiene, eine Status-LED“. Der Assistent fragt nach, was fehlt (z. B. die Versorgung), zeigt den Plan zur Freigabe und arbeitet dann allein bis zum Fertigungsordner: **Anforderungen → Mitdenken → Architektur → Schaltplan und Platzierung → Verlegen → Bewerten → Verbessern → Fertigungsdaten mit Bericht**.
-- **Das Sprachmodell zeichnet nicht:** Claude oder ein lokales Modell versteht den Auftrag, fragt und beurteilt. Bausteine, GPIO-Belegung, Platzierung (Stecker an die Kante, ESP32-Antenne nach außen mit Sperrfläche), Bahnbreiten aus den Strömen, GND-Flächen, Verlegen in 0°/45°/90° und die Bewertung macht geprüfter BoardLab-Code. Ein Stichwort-Parser gleicht ab, was das Modell verstanden hat – eindeutige Angaben im Text gehen vor.
+- **Das Sprachmodell zeichnet nicht:** Claude versteht den Auftrag, fragt und beurteilt; ohne Sprachmodell wird er nach Stichworten gelesen. Bausteine, GPIO-Belegung, Platzierung (Stecker an die Kante, ESP32-Antenne nach außen mit Sperrfläche), Bahnbreiten aus den Strömen, GND-Flächen, Verlegen in 0°/45°/90° und die Bewertung macht geprüfter BoardLab-Code. Ein Stichwort-Parser gleicht ab, was das Modell verstanden hat – eindeutige Angaben im Text gehen vor.
 - **Layoutnote 0–100** aus Messwerten am Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung, eingestellt an von Menschen gezeichneten Platinen; dazu harte Sperren (offen, Kurzschluss, DRC-Fehler, Pinbelegung, Netzliste, Fertigung). Daneben **„Auftrag abgedeckt: x von y“** – was vom Wunsch wirklich gebaut wurde. „Bestellfertig“ (im Sinne dieser eigenen Bewertung, keine Freigabe durch eine Fachperson) erst ab 75 Punkten ohne Sperre und bei vollständig abgedecktem Auftrag; sonst verbessert er in Runden und behält die beste.
 - **Ehrlich statt still:** Der Baukasten kennt elf Controller (ESP32-S3, ESP32-C3, ESP32-C6, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico, Pico W, RP2040 als Chip, ATmega328P, STM32F103, STM32G431) oder eine reine Versorgungsplatine, Versorgung mit Versorgungsbaum, 3,3/5 V, LEDs, Lastausgänge (gegen Masse oder Plus schalten, PWM, Leistungsflächen bis mehrere Ampere je Kanal), DC-Motoren, Relais, Li-Ion-Zelle mit Laderegler, CAN, RS-485, I²C-Stecker, Klima- und Lagesensor, microSD-Karte, Taster und Optokoppler-Eingänge. Wünsche darüber hinaus (Ethernet, Mikrocontroller außerhalb des Baukastens, Raspberry Pi als Steuerung, Aufsteckplatinen, NE555, LoRa, GPS, Audio, Netzspannung …) meldet er und hält an, statt etwas anderes zu bauen; „Ohne das weiterbauen“ vermerkt den Punkt im Bericht als nicht umgesetzt. Fehlt eine Angabe, fragt er nach – etwa nach der Ausgangsspannung eines Reglers oder der Anzahl der LEDs eines Lauflichts – und setzt keinen ESP32 ein, den niemand verlangt hat.
 - **Im Ordner:** Gerber-ZIP für JLCPCB (Gerber, Bohrdaten, IPC-356, gbrjob, BOM/CPL), Projektdatei und `Bericht.md` mit Architektur, Begründungen, GPIO-Tabelle und Bewertung. Bestellt wird nichts.
-- **Gemessen** (RTX 5080): mit Qwen3 14B in der App 21 s vom Satz bis zum Ordner, eine Rückfrage, 92,6 von 100 Punkten. Auftragsverständnis auf den 12 Entwicklungsaufträgen: Modell allein 66/72 Prüfpunkte, mit Parser 72/72 – der Parser wurde an diesen Aufträgen entwickelt, die Zahl sagt über fremde Aufträge also wenig. Aussagekräftiger ist der [Härtetest](docs/HAERTETEST.md) mit 40 Aufträgen, die beim Entwickeln nicht bekannt waren, darunter absichtlich unklare und nicht baubare. Einschränkung: Nach dem ersten Lauf wurde auch an diesen 40 Fällen nachgebessert – die „vorher“-Zahlen sind unabhängig, die „nachher“-Zahlen nicht mehr ganz.
+- **Gemessen** (RTX 5080): 21 s vom Satz bis zum Ordner, eine Rückfrage, 92,6 von 100 Punkten (früherer Lauf mit einem Modell auf dem eigenen Rechner, das BoardLab nicht mehr anbietet). Auftragsverständnis auf den 12 Entwicklungsaufträgen: 72 von 72 Prüfpunkten – der Parser wurde an diesen Aufträgen entwickelt, die Zahl sagt über fremde Aufträge also wenig. Aussagekräftiger ist der [Härtetest](docs/HAERTETEST.md) mit 40 Aufträgen, die beim Entwickeln nicht bekannt waren, darunter absichtlich unklare und nicht baubare. Einschränkung: Nach dem ersten Lauf wurde auch an diesen 40 Fällen nachgebessert – die „vorher“-Zahlen sind unabhängig, die „nachher“-Zahlen nicht mehr ganz.
 - Auch über MCP nutzbar: `plan_design`, `suggest_design`, `build_design`, `auto_place`, `score_design`, `export_fab`.
 
 Mehr: [Anleitung → Neue Platine entwerfen](docs/ANLEITUNG.md#t-assistant-entwurf).
@@ -145,36 +146,15 @@ Mehr: [Mitdenken](docs/ANLEITUNG.md#t-assistant-mitdenken) · [Stückliste mit P
 
 Mehr: [Ecken abrunden](docs/ANLEITUNG.md#t-layout-fillet) · [Beschriftung bearbeiten](docs/ANLEITUNG.md#t-layout-labels) · [Koordinaten](docs/ANLEITUNG.md#t-layout-coords).
 
-### Lokale KI: der Assistent ohne Internet – Grafikkarte prüfen, Modell vorschlagen, ein Klick
+### Wissen des Assistenten: Fachwissen nachschlagen, eigene Unterlagen
 
-| Einrichten: Rechner, Empfehlung, Installieren | Auftrag an das lokale Modell (Qwen3 14B, offline) |
-|---|---|
-| ![Dialog „Lokale KI einrichten" mit Grafikkarte, Modellen und Empfehlung](docs/img/assistant-local.jpg) | ![Lokales Modell färbt das Netz GND und zählt die Pads](docs/img/assistant-local-chat.jpg) |
+![Dialog Wissen des Assistenten mit Bestand und eigenen Unterlagen](docs/img/assistant-wissen.jpg)
 
-- **Umschalter auf Lokal** unten im Assistenten. Lokal rechnet ein freies Modell auf dem eigenen Rechner: im Flugzeug, ohne Anmeldung, ohne Kosten, Projekte verlassen den Rechner nicht. Werkzeuge, Live-Änderungen und Strg+Z sind dieselben wie bei Claude.
-- **Rechner prüfen:** BoardLab liest Grafikkarte und Grafikspeicher (Windows-Registry, nvidia-smi; Mac: gemeinsamer Speicher), Arbeitsspeicher und freien Platz und sagt je Modell, ob es ganz auf die Grafikkarte passt, teils in den Arbeitsspeicher muss oder nur auf dem Prozessor läuft. Empfohlen wird das größte Modell, das flüssig läuft (gpt-oss 20B, Qwen3 14B/8B/4B).
-- **Ein Klick installiert:** Ollama wird von ollama.com geladen, die Signatur geprüft, ohne Administratorrechte installiert und gestartet; danach lädt das Modell mit Fortschrittsbalken und ein Test misst die Geschwindigkeit. Schon vorhandene Modelle werden ohne Download verwendet.
-- **Auch LM Studio, llama.cpp und Jan** werden gefunden, wenn ihr Server läuft.
-
-![Modell einlernen: Fortschritt, Restzeit und Zwischenergebnis je Einstellung](docs/img/assistant-tune.jpg)
-
-- **Modell einlernen:** Ein Klick lässt das lokale Modell im Hintergrund 20 Aufgaben lösen (färben, verschieben, Regeln, Prüfpunkte, Rechnen, Prüfen und urteilen) – auf einer Kopie der Demo-Platine. BoardLab probiert Einstellungen durch und behält, was auf *diesem* Rechner mit *diesem* Modell am meisten löst; gelöste Aufgaben werden zu Beispielen fürs Gespräch. Das Ergebnis vorher/nachher zeigt der Dialog für den eigenen Rechner.
-- **Nachfragen, Zwischenstand, Alles prüfen:** Der Assistent fragt bei Unklarem mit Antwort-Knöpfen nach, sichert auf Wunsch einen Zwischenstand und prüft die ganze Platine in einem Schritt.
-
-Mehr: [Anleitung → Lokale KI](docs/ANLEITUNG.md#t-assistant-local), [Modell einlernen](docs/ANLEITUNG.md#t-assistant-tune).
-
-### Wissen des Assistenten: Fachwissen nachschlagen, eigene Unterlagen, anlernen bis ins Detail
-
-| Wissen und Anlernen | Entscheidungsfrage an das lokale Modell |
-|---|---|
-| ![Dialog Wissen des Assistenten mit Bestand und laufendem Anlernen](docs/img/assistant-wissen.jpg) | ![Gegliederte Antwort: Empfehlung, Warum, Alternativen, Risiken, nächster Schritt](docs/img/assistant-wissen-chat.jpg) |
-
-- **24 geprüfte Themen Grundwissen** – von MLCC-Dielektrika, TVS-Auswahl und LDO gegen Schaltregler über USB, CAN, Motortreiber bis zu Leiterbahnbreite, Kriechstrecken, Lagenaufbau, Rückstrom, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung. KI-gestützt geschrieben und in einem zweiten, unabhängigen KI-Durchgang fachlich gegengeprüft (nicht von einer Fachperson abgenommen), dazu 162 Prüffragen.
-- **Nachschlagen bei jeder Frage:** Wortsuche plus Bedeutungssuche (nomic-embed-text, lokal). Bei den eigenen Prüffragen landet das richtige Thema in 98 % der Fälle unter den ersten vier Treffern (Selbsttest, kein unabhängiger Maßstab). Claude nutzt im Assistenten der Anwendung dieselbe Wissensbasis über das Werkzeug `search_knowledge`.
+- **24 geprüfte Themen Grundwissen** – von MLCC-Dielektrika, TVS-Auswahl und LDO gegen Schaltregler über USB, CAN, Motortreiber bis zu Leiterbahnbreite, Kriechstrecken, Lagenaufbau, Rückstrom, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung. KI-gestützt geschrieben und in einem zweiten, unabhängigen KI-Durchgang fachlich gegengeprüft (nicht von einer Fachperson abgenommen), dazu 162 Prüffragen für die Suche.
+- **Nachschlagen:** Wortsuche auf dem eigenen Rechner. Bei den eigenen Prüffragen landet das richtige Thema in 98 % der Fälle unter den ersten vier Treffern (Selbsttest, kein unabhängiger Maßstab). Claude nutzt die Wissensbasis im Chat der Anwendung über das Werkzeug `search_knowledge`.
 - **Eigene Unterlagen und Korrekturen:** PDF-Datenblätter, Notizen, Hausregeln aufnehmen; falsche Antworten mit *Korrigieren und merken* berichtigen – die Korrektur hat künftig Vorrang.
-- **Anlernen kurz, gründlich oder im Dauerlauf:** Was nicht sitzt, wird als *Frageweg* an den richtigen Abschnitt gehängt; der Dauerlauf formuliert Fragen immer neu um, bis man stoppt. Eigener Lauf mit Qwen3 14B auf einer RTX 5080: 48 von 48 Prüffragen bei „Kurz“ in rund 2 Minuten, 2–3 s je Frage (die Prüffragen stammen aus derselben Entwicklung, kein unabhängiger Test).
-- **Übersteht Updates:** Die Wissensbasis liegt im Benutzerordner. Ein Update ersetzt nur das Grundwissen; Eigenes, Korrekturen und Gelerntes bleiben. Danach bietet der Assistent an, kurz nachzulernen.
-- **Entscheidungen gegliedert:** Empfehlung, Warum (mit Zahlen), Alternativen, Risiken und Prüfen, nächster Schritt.
+- **Übersteht Updates:** Die Wissensbasis liegt im Benutzerordner. Ein Update ersetzt nur das Grundwissen; Eigenes und Korrekturen bleiben.
+- **Nachfragen, Zwischenstand, Alles prüfen:** Der Assistent fragt bei Unklarem mit Antwort-Knöpfen nach, sichert auf Wunsch einen Zwischenstand und prüft die ganze Platine in einem Schritt.
 
 Mehr: [Anleitung → Wissen des Assistenten](docs/ANLEITUNG.md#t-assistant-wissen).
 
@@ -233,9 +213,9 @@ Mehr: [Anleitung → Updates](docs/ANLEITUNG.md#t-update).
 | ![Hauptfenster mit Schrittleiste und Assistent](docs/img/start.jpg) | ![Assistent im Layout](docs/img/assistant.jpg) |
 
 - **Schrittleiste:** Die Arbeitsschritte stehen links in ihrer Reihenfolge – *Entwurf* (Schaltplan, Layout, Ansicht), *Prüfen und simulieren* (Prüfung, Messen, Thermik, Strom, EMV), *Fertigen* (Stückliste & Export). Unter jedem Namen steht der Stand; die Leiste lässt sich zu einer Nummernspalte zusammenklappen.
-- **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->80<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
+- **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->77<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
 - **Keine API-Kosten:** Der Assistent startet das Programm *Claude Code* (steckt in der Claude-Desktop-App), das mit dem **Claude-Abo** angemeldet ist. Es gibt keinen API-Schlüssel und keine Abrechnung je Aufruf. BoardLab entfernt API-Schlüssel aus der Umgebung, bricht ab, sobald Claude Code eine API-Abrechnung meldet, und startet bei einer API-Anmeldung gar nicht erst.
-- **Bereit ohne Einrichten:** Ist Claude Code auf dem Rechner schon mit dem Abo angemeldet, erkennt BoardLab das, und der Punkt neben „Assistent" ist grün. Sonst führt das Feld zu **KI verbinden (MCP)** oder zur lokalen KI.
+- **Bereit ohne Einrichten:** Ist Claude Code auf dem Rechner schon mit dem Abo angemeldet, erkennt BoardLab das, und der Punkt neben „Assistent" ist grün. Sonst führt das Feld zu **KI verbinden (MCP)** und zeigt, welche KI verbunden ist und was sie gerade tut.
 - **Nur BoardLab-Werkzeuge:** kein freier Dateizugriff, kein Internet, keine Programme. Geschrieben wird im Gespräch nur in Ordner, die du freigegeben hast. Die Verbindung läuft nur auf dem eigenen Rechner (127.0.0.1) mit einem Schlüssel, der bei jedem Start neu ist.
 
 Mehr: [Anleitung → Überblick](docs/ANLEITUNG.md#t-start) · [Assistent](docs/ANLEITUNG.md#t-assistant).
@@ -402,7 +382,7 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Bibliothek: JLCPCB-Sortiment (alle Basic- und Preferred-Teile, rund 1.600) offline durchsuchbar, wöchentlich aktualisiert | fertig |
 | MCP-Server: Projekte öffnen/speichern, Bibliothek durchsuchen, Schaltplan anlegen und verbinden, auf die Platine übernehmen, Bauteile setzen, Leiterbahnen/Vias, Layout und Regeln prüfen, Rechner, ganzer Entwurf bis zu den Fertigungsdaten (Werkzeugliste im Abschnitt „MCP-Server") | fertig |
 | Speichern für KiCad (`.kicad_pcb` und `.kicad_pro` mit Regeln und Netzklassen, Format KiCad 8; was dabei nur angenähert wird, nennt der Knopf) | fertig |
-| Assistent mit lokalem Modell (Ollama) statt Claude: Modellwahl nach Grafikspeicher, Wissensbasis, Anlernen | fertig |
+| Wissensbasis für den Chat in der Anwendung: Grundwissen, Hilfe, eigene Unterlagen, Korrekturen | fertig |
 | Assistent in der Anwendung: Chatfenster über das Claude-Abo (Claude Code, kein API-Schlüssel), Live-Verbindung zum offenen Projekt, Bausteine setzen (`place_block`) und alle Verbindungen verlegen (`route_all`) als Werkzeuge, jeder Schritt mit Strg+Z rücknehmbar | fertig (Gespräch mit echter Anmeldung noch nicht erprobt) |
 | Oberfläche: Schrittleiste links in drei Abschnitten mit Stand je Schritt, Karten, Kupfer-Akzent | fertig |
 | Schaltplan-Prüfung nach Pin-Arten (ERC-Matrix, Versorgung ohne Quelle ohne `PWR_FLAG`, nur Eingänge, NC-Pins), Bezeichner neu nummerieren mit Vorschau (Platine zieht mit), automatische Sicherung mit Wiederherstellen | fertig |
@@ -473,7 +453,7 @@ immer im Code. Alle Bearbeitungsfunktionen sind rein (neue Platine statt Änderu
 | `src/core/thermal`, `current`, `circuit`, `sim`, `emc`, `firmware` | Wärme je Lage, Gleichstrom im Kupfer, Schaltungssimulation und Untersuchungen, EMV aus der Geometrie, Arduino-Sketch gekoppelt | `solver.ts`, `engine.ts`, `studies.ts`, `analyze.ts`, `cosim.ts` | `thermalRef.ts`, `currentRef.ts`, `simRef.ts`, `emc.ts`, `firmware.ts` |
 | `src/core/export` | Gerber/Excellon mit Gegenprüfung, BOM/CPL, IPC-356, STEP, Specctra-DSN, Preise | `gerber.ts`, `verify.ts`, `jlc.ts`, `step.ts`, `dsn.ts`, `bomPrice.ts` | `gerber.ts`, `step.ts`, `dsn.ts` |
 | `src/core/review`, `dfm`, `parts`, `calc`, `sketch`, `library` | Schaltungsregeln, Freigaben, Fertigbarkeit, Bauteildatenbank, Rechner, Skizzen-Löser, KiCad-Bibliothek | `review.ts`, `db.ts`, `sketch.ts`, `kicadLib.ts` | `review.ts`, `parts.ts`, `sketch.ts`, `library.ts` |
-| `src/assistant` | Assistent: Claude Code als Unterprozess (Abo, kein API-Schlüssel), lokale Modelle, Wissensbasis, Entwurfsablauf | `claude.ts`, `local.ts`, `live.ts`, `entwurf.ts`, `knowledge.ts` | `assistant.ts`, `local.ts`, `entwurf.ts` |
+| `src/assistant` | Assistent: Claude Code als Unterprozess (Abo, kein API-Schlüssel), Wissensbasis, Entwurfsablauf | `claude.ts`, `live.ts`, `entwurf.ts`, `knowledge.ts` | `assistant.ts`, `knowledge.ts`, `entwurf.ts` |
 | `src/mcp` | MCP-Server und gemeinsame Werkzeugliste für Assistent und externe KI | `session.ts`, `tools.ts`, `server.ts` | `mcp.ts` |
 | `src/net`, `src/update` | Online-Bauteilquellen und ihr Ausschalter; Updates aus GitHub-Releases | `ext.ts`, `offline.ts`, `core.ts` | `online.ts`, `offline.ts`, `update.ts` |
 | `src/main`, `src/preload` | Electron-Hauptprozess, Fenster, Dateizugriff | `index.ts`, `assistant.ts`, `update.ts`, `atomic.ts`, `lock.ts` | `project.ts` |
@@ -641,13 +621,11 @@ Das Chatfenster spricht mit Claude, ohne dass BoardLab einen API-Schlüssel kenn
 - **Live-Brücke** (`live.ts`): Der Hauptprozess öffnet einen MCP-Server über HTTP auf 127.0.0.1 mit zufälligem Port und Einmal-Schlüssel. Vor jedem Werkzeug holt er das offene Projekt aus der Oberfläche (nur wenn es sich geändert hat), nach einer Änderung schiebt er es als einen Rückgängig-Schritt zurück. Aufrufe laufen nacheinander. `open_project`/`save_project` gibt es hier nicht – gespeichert wird vom Nutzer.
 - **Werkzeuge** (`src/mcp/tools.ts`): dieselbe Liste wie der MCP-Server unten, nur ohne `open_project` und `save_project` (öffnen und speichern tut die Anwendung selbst).
 - **Prüfen:** `npx tsx tests/assistant.ts` (Schutz, Ausgabe lesen, Brücke) und `npx electron-vite build && npx tsx tools/assistant-smoke.ts` (startet die gebaute Anwendung und ruft die Werkzeuge so auf wie Claude Code; ohne Anmeldung, es wird kein Gespräch geführt).
-- **Lokale Modelle** (`local.ts`, `hardware.ts`, `ollamaSetup.ts`, `src/renderer/src/localSetup.tsx`): Im Modus *Lokal* führt der Hauptprozess die Gesprächsschleife selbst – gegen Ollama (`/api/chat`, NDJSON, `num_ctx` 32768) oder einen OpenAI-kompatiblen Server (LM Studio :1234, llama.cpp :8080, Jan :1337; eigene Adresse nur im lokalen Netz). Die Werkzeuge kommen über einen MCP-Client von derselben Live-Brücke, also mit Abgleich und Rückgängig-Schritten. Denkmodus wird je Modell gedrosselt (`thinkFor`: Qwen3 aus, gpt-oss niedrig), Werkzeugaufrufe im Antworttext werden erkannt (`callsInText`), Wiederholungen abgebrochen. `hardware.ts` erkennt Grafikkarten und empfiehlt ein Modell; `ollamaSetup.ts` lädt, prüft (Authenticode) und installiert Ollama und lädt Modelle mit Fortschritt.
-- **Prüfen (lokal):** `npx tsx tests/local.ts` (Schleife gegen nachgebaute Server, Empfehlungen für verschiedene Rechner) und mit laufendem Ollama `npx tsx tools/local-smoke.ts [modell]` bzw. `npx electron-vite build && npx tsx tools/local-app-smoke.ts [modell]` (Umschalter, Einrichtungsdialog, Auftrag über die Oberfläche).
 - **Grenzen:** Die Anbindung an Claude Code ist mit nachgebauten Antworten getestet; ein Gespräch mit echter Anmeldung gehört nicht zu den automatischen Tests (die Anmeldung macht jeder selbst). Rückfragen mit Antwort-Knöpfen (`ask_user`) und der Entwurf mit Phasen und Freigabe sind gebaut.
 
 ## MCP-Server (`src/mcp/`)
 
-BoardLab lässt sich von jeder KI bedienen, deren Programm MCP kann (ChatGPT-Desktop-App und Codex, Claude, Antigravity, Gemini CLI, VS Code mit Copilot, Cursor, LM Studio und andere). Der Server arbeitet ohne Fenster direkt auf Projektdateien und nutzt denselben Kern wie die Anwendung.
+BoardLab lässt sich von jeder KI bedienen, deren Programm MCP kann (ChatGPT-Desktop-App und Codex, Claude, Antigravity, Gemini CLI, VS Code mit Copilot, Cursor und andere). Der Server arbeitet ohne Fenster direkt auf Projektdateien und nutzt denselben Kern wie die Anwendung.
 
 - **Einrichten:** in der installierten App unter **KI verbinden (MCP)** mit einem Klick (`src/net/kiProgramme.ts`, `src/main/claudeConnect.ts`, `src/main/tomlEdit.ts`). Programme, die eine Adresse verlangen, bekommen eine auf 127.0.0.1 mit Zugangskennung, von Haus aus aus (`src/main/httpAnschluss.ts`). Aus dem Quelltext von Hand, hier für Claude Code: `claude mcp add boardlab -- cmd /c <Projektordner>\boardlab-mcp.cmd` (einmalig; danach stehen die Werkzeuge in jeder Sitzung bereit). Für andere Programme: Befehl `cmd`, Argumente `/c <Projektordner>\boardlab-mcp.cmd`, Übertragung stdio.
 - **Arbeitsweise:** Es ist immer ein Projekt im Speicher geöffnet (`open_project` für alle lesbaren Formate oder `new_project`). Erst `save_project` schreibt eine `.boardlab`-Datei; KiCad-/Altium-Dateien werden nie überschrieben. Die laufende Anwendung sieht Änderungen dieses Servers nicht live (dafür gibt es den Assistenten in der Anwendung, siehe oben) – die Datei wird dort geöffnet.

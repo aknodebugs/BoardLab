@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { AccessState } from '../../main/claudeIpc'
 import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, TestResult } from '../../main/claudeConnect'
-import { CHATGPT_WEB, CLIENT, CLIENT_IDS, UNTRIED } from '../../net/kiProgramme'
+import { CHATGPT_WEB, CLIENT, CLIENT_IDS, offered, UNTRIED } from '../../net/kiProgramme'
 import { Modal } from './layerDialog'
 import { errText } from './asyncGuard'
 import { entryChanged, needsRestart, seenSince, useSeen, type Seen, wayText } from './aiSeen'
@@ -181,7 +181,7 @@ export function ClaudeDialog({ onClose }: { onClose: () => void }) {
   const reload = useCallback(async () => { if (claudeApi) try { setS(await claudeApi.status()); setErr('') } catch (e) { setErr(errText(e)) } }, [])
   useEffect(() => { void reload() }, [reload])
   const close = () => { if (!busy) onClose() }
-  const found = s ? CLIENT_IDS.filter(id => s[id].found) : [], gone = s ? CLIENT_IDS.filter(id => !s[id].found) : [], easy = s ? found.filter(id => EASY.includes(s[id].state)) : [], blocked = s?.launchProblem ?? ''
+  const found = s ? CLIENT_IDS.filter(id => s[id].found && offered(id, s[id].state)) : [], gone = s ? CLIENT_IDS.filter(id => !s[id].found && offered(id)) : [], easy = s ? found.filter(id => EASY.includes(s[id].state)) : [], blocked = s?.launchProblem ?? ''
   /** Eines nach dem anderen; was scheitert, hält die übrigen nicht auf */
   const all = async () => {
     const good: ClientId[] = [], bad: string[] = []
@@ -208,7 +208,7 @@ export function ClaudeDialog({ onClose }: { onClose: () => void }) {
           <div className="kibar"><h3>Auf diesem Rechner gefunden</h3>
             {easy.length > 1 && <button className="primary" disabled={!!busy || !!blocked} title={blocked || easy.map(id => CLIENT[id].name).join(', ')} onClick={() => void all()}>Alle {easy.length} verbinden</button>}</div>
           {sum && <Note flat={false} kind={sum.bad.length || sum.test?.ok === false ? 'warn' : 'ok'} title={sum.ok.length ? `Eingetragen: ${sum.ok.join(', ')}` : 'Nichts eingetragen'}>{sum.ok.length > 0 && 'Diese Programme jetzt ganz beenden und neu starten.'}{sum.test && <div>{sum.test.ok ? `Der Startbefehl ist geprüft: ${sum.test.text}.` : `BoardLab ließ sich damit nicht starten: ${sum.test.text}`}</div>}{sum.bad.map(b => <div key={b}>{b}</div>)}</Note>}
-          {!found.length && <Note kind="warn" title="Noch kein KI-Programm gefunden">BoardLab arbeitet mit jedem davon zusammen: {CLIENT_IDS.map(id => CLIENT[id].name).join(', ')}. Ganz ohne Konto geht es mit einer KI auf diesem Rechner, unten links im Assistenten unter „Lokal“.</Note>}
+          {!found.length && <Note kind="warn" title="Noch kein KI-Programm gefunden">BoardLab arbeitet mit jedem davon zusammen: {CLIENT_IDS.filter(id => offered(id)).map(id => CLIENT[id].name).join(', ')}. Richte eines davon ein und drücke danach „Neu ansehen“.</Note>}
           {found.map(id => <Card key={id} id={id} quiet={easy.length > 1} seen={seen[id]} s={s[id]} launch={s.launch} blocked={blocked} busy={busy} setBusy={setBusy} reload={reload} />)}
           {gone.length > 0 && <details className="kimore"><summary>Nicht gefunden: {gone.map(id => CLIENT[id].name).join(', ')}</summary>
             {gone.map(id => <div key={id} className="kigone"><b>{CLIENT[id].name}</b><span>{CLIENT[id].what} {CLIENT[id].absent}</span></div>)}</details>}

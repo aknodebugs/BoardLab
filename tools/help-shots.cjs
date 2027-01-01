@@ -220,7 +220,7 @@ const SHOTS = {
     await loadDemo(); await tab('Layout'); await sleep(1500);
     let d = await fold('Strom je');
     const s = d.querySelector('select'), opt = [...s.options].find(o => /^(VM|VIN|\\+12V|\\+24V|VBUS|\\+5V)$/i.test(o.textContent)) ?? s.options[1];
-    setVal(s, opt.value); await sleep(200); setVal(d.querySelector('input[type=number]'), '4'); await sleep(200);
+    setVal(s, opt.value); await sleep(200); { const a = d.querySelector('input:not([type=checkbox])'); a.focus(); setVal(a, '4'); await sleep(100); a.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) } await sleep(200);
     await click('A setzen', '.le-side details', 1500);
     d = await fold('Strom je');
     return { 1: box([d.querySelector('.row')]), 2: q('.le-side .list.loads'), 3: q('.layoutstage canvas'), 4: box([btn('verbreitern', '.le-side details')]) }`,
@@ -301,19 +301,19 @@ const SHOTS = {
     const go = all('.layoutview aside button').find(b => shown(b) && /^Alle \\d+ Netze verlegen/.test(b.textContent.trim()));
     if (!go) throw new Error('Knopf „Alle … Netze verlegen“ fehlt');
     go.scrollIntoView({ block: 'center' }); await sleep(300);
-    const nets = window.__boardlab.board.nets, OW = window.Worker, osi = window.setInterval, ticks = [];
+    const OW = window.Worker, osi = window.setInterval, ticks = [];
     let held = false, ended = false;
     window.setInterval = (fn, ms, ...a) => { const id = osi(fn, ms, ...a); if (ms === 500) ticks.push(id); return id };
-    window.Worker = class extends OW {
+    window.Worker = class extends OW { constructor(u, o) { super(u, o); this.own = /routeWorker/.test(String(u)) }
       get onmessage() { return super.onmessage }
-      set onmessage(h) { super.onmessage = h && (e => { if (held) return; h(e); const d = e.data ?? {};
+      set onmessage(h) { super.onmessage = h && !this.own ? h : h && (e => { if (held) return; h(e); const d = e.data ?? {};
         if (d.type === 'done' || d.type === 'error') ended = true;
-        if (d.type === 'progress' && d.p?.pass >= 2 && d.p.open >= 0 && nets.includes(d.p.step)) { held = true; ticks.forEach(clearInterval) } }) }
+        if (d.type === 'progress' && /^Wege verhandeln, Runde [3-9]/.test(d.p?.step ?? '')) { held = true; ticks.forEach(clearInterval) } }) }
     };
     go.click();
-    for (let i = 0; i < 300 && !held && !ended; i++) await sleep(50);
+    for (let i = 0; i < 1800 && !held && !ended; i++) await sleep(50);
     window.Worker = OW; window.setInterval = osi;
-    if (!held) throw new Error('Der Lauf war zu Ende, bevor ein zweiter Durchgang lief');
+    if (!held) throw new Error('Der Lauf war zu Ende, bevor ein Zwischenstand zu sehen war');
     // die Seite steht jetzt still: zwei Bilder abwarten, damit die Aufnahme den angehaltenen Stand zeigt und keinen älteren
     await sleep(1200); for (let i = 0; i < 2; i++) await Promise.race([new Promise(r => requestAnimationFrame(r)), sleep(300)]); await sleep(300);
     const d = document.querySelector('.routejob .dlg'), b = t => all('button', d).find(x => x.textContent.trim().startsWith(t));
@@ -333,26 +333,9 @@ const SHOTS = {
   'update-done': `
     await until(() => document.querySelector('.dlg.upd')); await sleep(600);
     return { 1: box([...all('.dlg.upd > h2'), all('.dlg.upd > .hint')[0]]), 2: q('.ulog.notes') }`,
-  'assistant-local': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200);
-    setVal(document.querySelector('.assist .awho select'), [...document.querySelectorAll('.assist .awho select option')].find(o => /einrichten/i.test(o.textContent)).value); await until(() => document.querySelector('.lsrecs')); await sleep(400);
-    return { 1: q('.lshw'), 2: q('.lsrecs'), 3: box([btn('Schließen', '.dlg')?.parentElement.querySelector('.primary')]), 4: q('.assist .amode') }`,
-  'assistant-local-chat': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
-    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Gib dem Netz GND die Farbe #3b82f6 und sag mir dann in einem Satz, wie viele Pads GND hat.'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
-    await click('Senden', '.assist', 1500);
-    return { 1: q('.assist .amode'), 2: q('.assist .tcall'), 3: q('.assist .awho select') }`,
-  'assistant-wissen-chat': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
-    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Soll ich für 12 V auf 3,3 V bei 300 mA einen LDO oder einen Schaltregler nehmen?'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
-    await click('Senden', '.assist', 1500);
-    return {}`,
-  'assistant-tune': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.tunetasks')); await sleep(400);
-    return { 1: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 2: q('.tunetab'), 3: q('.tunetasks'), 4: q('.tunedlg .dlgbtns'), 5: q('.assist .atune') }`,
   'assistant-wissen': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.wrecent')); await sleep(400);
-    return { 1: q('.wfacts'), 2: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 3: q('.wscore'), 4: q('.wrecent') }`,
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); document.querySelector('.assist button[aria-label="Wissen"]').click(); await until(() => document.querySelector('.wfacts')); await sleep(400);
+    return { 1: q('.wfacts'), 2: q('.wissendlg .wadd'), 3: box([all('.wissendlg .wrow').at(-1)]) }`,
   'assistant-entwurf-start': `
     document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg textarea')); await sleep(300);
     const ta = document.querySelector('.entwurfdlg textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
@@ -436,7 +419,9 @@ app.whenReady().then(async () => {
         return (i.getSize().width !== W ? i.resize({ width: W, height: h, quality: 'best' }) : i).toJPEG(q) }   // Bildschirmskalierung herausrechnen
       const url = URL + (FILES[name] ? '?file=' + encodeURIComponent('/daten/' + FILES[name]) : '')
       try {
-        await win.loadURL(url); await wait(1500)
+        await win.loadURL(url)
+        // der einmalige Hinweis zu den Datenblättern läge sonst über fast jedem Bild
+        await win.webContents.insertCSS('.sheetask { display: none !important }'); await wait(1500)
         const marks = await js(body), lost = Object.keys(marks).filter(k => !marks[k])
         const jpg = await grab(88)
         await win.webContents.executeJavaScript(DRAW(marks))

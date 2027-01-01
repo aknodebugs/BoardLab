@@ -89,10 +89,7 @@ export interface UpdateApi {
   onFlush(cb: () => Promise<'saved' | 'clean' | 'failed'>): () => void
 }
 /** Stand von Claude Code auf diesem Rechner */
-export interface LocalModelInfo { server: string; name: string; label: string; size?: number; params?: string; tools?: boolean }
-/** Lokaler Modellserver (Ollama, LM Studio, llama.cpp, Jan …), der gerade antwortet */
-export interface LocalServerInfo { id: string; name: string; base: string; models: LocalModelInfo[] }
-export interface ChatStatus { found: boolean; path?: string; loggedIn?: boolean; subscription?: boolean; method?: string; plan?: string; error?: string; local?: LocalServerInfo[] }
+export interface ChatStatus { found: boolean; path?: string; loggedIn?: boolean; subscription?: boolean; method?: string; plan?: string; error?: string }
 export type ChatEvent =
   | { type: 'start'; session: string; model: string }
   | { type: 'text'; text: string }
@@ -101,42 +98,11 @@ export type ChatEvent =
   | { type: 'done'; ok: boolean; text: string; session?: string; turns?: number; seconds?: number }
   | { type: 'error'; text: string; login?: boolean }
   | { type: 'ask'; id: string; question: string; options: string[] }
-/** Rechner und Empfehlung für die lokale KI (aus src/assistant/hardware.ts) */
-export interface LocalInfo {
-  hw: { os: string; cpu: string; cores: number; ramGB: number; gpus: { name: string; vramGB: number; integrated: boolean }[]; unified: boolean; diskFreeGB?: number }
-  line: string
-  recs: { model: string; title: string; sizeGB: number; why: string; fit: 'gpu' | 'mixed' | 'cpu' | 'no'; speed: string; recommended: boolean; note?: string }[]
-  ollama: { installed: boolean; running: boolean; version?: string; models: string[]; canInstall: boolean }
-}
-export interface SetupProgress { step: 'check' | 'download' | 'verify' | 'install' | 'start' | 'pull' | 'test' | 'done' | 'error'; text: string; pct?: number; detail?: string }
-/** Einlernen eines lokalen Modells (siehe src/assistant/tune.ts); key = "server:modell" */
-export interface TuneSettings { think: boolean; temperature: number; profile: 'voll' | 'kompakt'; examples: boolean }
-export interface TuneTask { id: string; title: string; ok: boolean; why?: string; seconds: number; calls: string[] }
-export interface TuneVariant { label: string; settings: TuneSettings; ok: number; total: number; seconds: number; tasks: TuneTask[] }
-export interface Tuning { model: string; settings: TuneSettings; examples: string[]; ok: number; total: number; seconds: number; baseline: { ok: number; seconds: number }; at: string; hardware?: string }
-export interface TuneProgress {
-  key: string; model: string; state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
-  variant: number; variants: number; variantLabel: string; task: number; tasks: number; taskTitle: string
-  done: number; total: number; elapsed: number; eta: number | null
-  best?: { label: string; ok: number; total: number; seconds: number }
-  results: TuneVariant[]; message?: string; tuning?: Tuning
-}
-/** Wissensbasis (siehe src/assistant/knowledge.ts, learn.ts) */
-export type LearnMode = 'kurz' | 'gruendlich' | 'dauer'
-export interface LearnItem { q: string; doc: string; ok: boolean; learned?: boolean; why?: string; seconds: number }
-export interface LearnState { model: string; k: number; ok: number; total: number; first: { ok: number; total: number }; rounds: number; seconds: number; pack: string; at: string; weak: string[] }
-export interface LearnProgress {
-  key: string; model: string; mode: LearnMode; state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'; phase: string; round: number
-  done: number; total: number; elapsed: number; eta: number | null; first: { ok: number; total: number }; ok: number; learnedNow: number; anchors: number
-  recent: LearnItem[]; message?: string; result?: LearnState
-}
-export interface WissenStats { grund: { docs: number; chunks: number }; hilfe: { docs: number; chunks: number }; eigen: { docs: number; chunks: number }; korrektur: { docs: number; chunks: number }; chunks: number; vectors: number; anchors: number; embedModel: string | null }
+/** Wissensbasis (siehe src/assistant/knowledge.ts) */
+type WissenCount = { docs: number; chunks: number }
 export interface WissenState {
-  stats: WissenStats; embedAvailable: boolean | null; embedModel: string
+  stats: { grund: WissenCount; hilfe: WissenCount; eigen: WissenCount; korrektur: WissenCount; chunks: number }
   own: { id: string; title: string; source: 'eigen' | 'korrektur'; at: string; chunks: number }[]
-  pack: { version: string; docs: number; quiz: number }
-  learned: Record<string, LearnState & { outdated: boolean; fresh: number }>
-  running: LearnProgress | null; last: LearnProgress | null
 }
 export interface WissenHit { title: string; source: string; text: string; score: number }
 /** Autonomer Entwurf (siehe src/assistant/entwurf.ts) */
@@ -172,25 +138,10 @@ export interface ChatApi {
   onEntwurfProgress(cb: (p: EntwurfProgress) => void): () => void
   onEntwurfAsk(cb: (a: EntwurfAsk) => void): () => void
   wissenState(): Promise<WissenState>
-  wissenLearn(choice: string, mode: LearnMode): Promise<{ ok: boolean; error?: string }>
-  wissenStop(): Promise<void>
   wissenAdd(title: string, text: string): Promise<{ ok: boolean; id?: string; chunks?: number; error?: string }>
   wissenCorrect(question: string, answer: string, correction: string): Promise<{ ok: boolean; error?: string }>
   wissenRemove(id: string): Promise<void>
   wissenSearch(q: string): Promise<WissenHit[]>
-  wissenForget(model: string): Promise<void>
-  wissenPullEmbed(): Promise<{ ok: boolean; error?: string }>
-  onWissenProgress(cb: (p: LearnProgress) => void): () => void
-  onWissenPull(cb: (p: SetupProgress) => void): () => void
-  localInfo(): Promise<LocalInfo>
-  localSetup(model: string): Promise<{ ok: boolean; error?: string; tokensPerSec?: number }>
-  localCancel(): Promise<void>
-  onLocalProgress(cb: (p: SetupProgress) => void): () => void
-  tune(choice: string): Promise<{ ok: boolean; error?: string }>
-  tuneStop(): Promise<void>
-  tuneState(): Promise<{ running: TuneProgress | null; last: TuneProgress | null; saved: Record<string, Tuning> }>
-  tuneForget(key: string): Promise<void>
-  onTuneProgress(cb: (p: TuneProgress) => void): () => void
   status(): Promise<ChatStatus>
   send(text: string, resume?: string, model?: string): Promise<boolean>
   stop(): Promise<void>

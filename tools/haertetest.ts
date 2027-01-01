@@ -1,25 +1,23 @@
 // Härtetest des autonomen Entwurfs mit Aufträgen, die der Stichwort-Parser nie gesehen hat (tools/haertetest-faelle.json).
-// Je Auftrag: (1) Verständnis – Parser, Modell, zusammengeführt – gegen den Sollwert; (2) Komplettlauf bis zum
-// Fertigungsordner mit dem lokalen Modell. Rückfragen beantwortet ein Skript aus dem Sollwert; Sperren → „Abbrechen".
-//   npx tsx tools/haertetest.ts [modell] [nur-ids,kommagetrennt]
-// Ergebnis: tools/haertetest-ergebnis.json und docs/HAERTETEST.md
+// Je Auftrag: (1) Verständnis des Stichwort-Parsers gegen den Sollwert; (2) Komplettlauf bis zum
+// Fertigungsordner ohne Sprachmodell. Rückfragen beantwortet ein Skript aus dem Sollwert; Sperren → „Abbrechen".
+//   npx tsx tools/haertetest.ts [nur-ids,kommagetrennt]
+// Ergebnis: tools/haertetest-ergebnis.json
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { appOutDirs } from '../src/mcp/files'
 import { Session } from '../src/mcp/session'
-import { sessionRunner } from '../src/assistant/tune'
-import { mergeRequirements, runEntwurf, type EntwurfProgress } from '../src/assistant/entwurf'
-import { localAssess, localUnderstand } from '../src/assistant/entwurfModel'
-import { coerceRequirements, parseRequirements, type Feature, type Requirements } from '../src/core/design/requirements'
+import { sessionRunner } from './sessionRunner'
+import { runEntwurf, type EntwurfProgress } from '../src/assistant/entwurf'
+import { parseRequirements, type Feature, type Requirements } from '../src/core/design/requirements'
 
 process.env.BOARDLAB_LIB ??= '../BoardLab-Bibliothek'
 interface Want { source: Requirements['power']['source']; vMax?: [number, number]; mcu: Requirements['mcu']; features: Feature[]; counts?: Partial<Requirements['counts']>; loadCurrent?: number; motorVoltage?: number }
 interface Case { id: string; text: string; want: Want; kind: 'normal' | 'grenzfall' | 'nicht-baubar'; note: string }
 const all: Case[] = JSON.parse(readFileSync(new URL('./haertetest-faelle.json', import.meta.url), 'utf8'))
-const model = process.argv[2] ?? 'qwen3:14b', only = process.argv[3]?.split(',')
+const only = process.argv[2]?.split(',')
 const cases = only ? all.filter(c => only.includes(c.id)) : all
-const server = { id: 'ollama', name: 'Ollama', kind: 'ollama' as const, base: 'http://127.0.0.1:11434' }
 
 function grade(r: Requirements, w: Want) {
   const miss: string[] = []; let pts = 0, max = 0
@@ -50,11 +48,7 @@ const results: Record<string, unknown>[] = []
 const t00 = Date.now()
 for (const c of cases) {
   const p0 = parseRequirements(c.text)
-  let m: Requirements | null = null, err = ''
-  const t0 = Date.now()
-  try { m = coerceRequirements(await localUnderstand({ server, model, text: c.text, signal: AbortSignal.timeout(180000) }), p0.req) } catch (e) { err = (e as Error).message }
-  const gp = grade(p0.req, c.want), gm = m ? grade(m, c.want) : { pts: 0, max: gp.max, miss: ['Fehler ' + err] }
-  const gx = m ? grade(mergeRequirements(m, p0.req, p0.known), c.want) : gp
+  const gp = grade(p0.req, c.want)
   // Komplettlauf
   const s = new Session(), runner = await sessionRunner(s, appOutDirs()), dir = mkdtempSync(join(tmpdir(), 'haerte-'))
   const asked: string[] = []
@@ -63,9 +57,7 @@ for (const c of cases) {
   try {
     p = await runEntwurf({ text: c.text, folder: dir, maxRounds: 3 }, {
       tools: runner, signal: AbortSignal.timeout(600000),
-      ask: async (q, o) => { asked.push(q); return answer(c.want, q, o) },
-      understand: t => localUnderstand({ server, model, text: t, signal: AbortSignal.timeout(180000) }),
-      assess: prompt => localAssess({ server, model, prompt, signal: AbortSignal.timeout(180000) })
+      ask: async (q, o) => { asked.push(q); return answer(c.want, q, o) }
     }, () => {})
   } catch (e) { crash = (e as Error).message }
   await runner.close()
@@ -73,7 +65,7 @@ for (const c of cases) {
   const fin = p?.req ? grade(p.req, c.want) : null
   const r = {
     id: c.id, kind: c.kind, text: c.text, note: c.note,
-    parser: gp, modell: gm, zusammen: gx, endAnforderung: fin,
+    parser: gp, endAnforderung: fin,
     state: p?.state ?? 'absturz', message: crash || p?.message || '', fragen: asked,
     score: p?.score?.score ?? null, grade: p?.score?.grade ?? null,
     sperren: p?.score?.gates.filter(g => !g.ok).map(g => `${g.title}: ${g.detail}`) ?? [],
@@ -81,10 +73,10 @@ for (const c of cases) {
     runden: p?.rounds.map(x => `${x.score}${x.open ? `/${x.open} offen` : ''}`) ?? [],
     bausteine: p?.plan?.blocks.map(b => b.id) ?? [], warnungen: p?.plan?.warnings ?? [],
     einschaetzung: (p?.assessment ?? '').slice(0, 400),
-    sekVerstehen: Math.round((t1 - t0) / 100) / 10, sekLauf: Math.round((Date.now() - t1) / 100) / 10
+    sekLauf: Math.round((Date.now() - t1) / 100) / 10
   }
   results.push(r)
-  console.log(`${c.id} [${c.kind}] ${r.state} ${r.score ?? '–'} ${r.grade ?? ''} | Verständnis P ${gp.pts}/${gp.max} M ${gm.pts}/${gm.max} Z ${gx.pts}/${gx.max}${gx.miss.length ? ' (' + gx.miss.join('; ') + ')' : ''} | ${r.sekLauf} s${r.message && r.state !== 'fertig' ? ' | ' + r.message.slice(0, 160) : ''}`)
-  writeFileSync(new URL('./haertetest-ergebnis.json', import.meta.url), JSON.stringify({ model, datum: new Date().toISOString(), results }, null, 1))
+  console.log(`${c.id} [${c.kind}] ${r.state} ${r.score ?? '–'} ${r.grade ?? ''} | Verständnis ${gp.pts}/${gp.max}${gp.miss.length ? ' (' + gp.miss.join('; ') + ')' : ''} | ${r.sekLauf} s${r.message && r.state !== 'fertig' ? ' | ' + r.message.slice(0, 160) : ''}`)
+  writeFileSync(new URL('./haertetest-ergebnis.json', import.meta.url), JSON.stringify({ datum: new Date().toISOString(), results }, null, 1))
 }
 console.log(`\nfertig in ${Math.round((Date.now() - t00) / 60000)} min`)

@@ -2,12 +2,12 @@
 // Eintrag in Claude Code, Freigaben des Assistenten, Anhalten während des Starts. Nur mit erfundenen Ordnern.
 //   npx tsx tests/hardening.ts
 import dns from 'node:dns'
-import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { liveToolRunner, startLiveServer, type LiveBridge } from '../src/assistant/live'
-import { download, verifySigned, type Sys } from '../src/assistant/ollamaSetup'
+import { execFileSync } from 'node:child_process'
 import { netCurrents } from '../src/core/current/ampacity'
 import { pattern, rulesOf } from '../src/core/rules'
 import { emptyBoard } from '../src/core/schematic/toBoard'
@@ -34,17 +34,10 @@ try {
   console.log('Pfade in PowerShell-Aufrufen')
   // PowerShell beendet eine Zeichenkette auch bei ‘ ’ ‚ ‛ – ein Benutzer namens O’Neil hat so einen Temp-Ordner
   ok(psText("a'b\u2019c\u2018d\u201ae\u201bf\u201dg") === "'a''b\u2019\u2019c\u2018\u2018d\u201a\u201ae\u201b\u201bf\u201dg'", 'gerade und typografische Hochkommas werden verdoppelt')
-  const asked: string[] = [], fake: Sys = { platform: 'win32', home: dir, tmp: dir, f: fetch, run: async (_c, a) => { asked.push(a[a.length - 1]); return { code: 0, out: 'Valid|CN=Ollama Inc., O=Ollama Inc., C=CA', timedOut: false } } }
-  const good = await verifySigned('C:\\O\u2019Neil; calc \u2019\\OllamaSetup.exe', fake)
-  ok(good.ok && asked[0].includes("-LiteralPath 'C:\\O\u2019\u2019Neil; calc \u2019\u2019\\OllamaSetup.exe';"), 'Signaturprüfung: Der Pfad bleibt ein Pfad')
   if (WIN) {
-    const was = process.cwd(), d = folder('x\u2019; New-Item MARKE.txt; \u2019'), exe = join(d, 'a.exe')
-    copyFileSync(process.execPath, exe)
-    process.chdir(dir)
-    const [plain, odd] = [await verifySigned(process.execPath), await verifySigned(exe)]
-    ok(!existsSync(join(dir, 'MARKE.txt')), 'echte PowerShell: Der Ordnername wird nicht ausgeführt')
-    ok(!plain.ok && !odd.ok && odd.who === plain.who && !!plain.who, `fremde Firma abgelehnt, in beiden Ordnern gleich gelesen (${odd.who})`)
-    process.chdir(was)
+    const d = folder('x\u2019; New-Item MARKE.txt; \u2019')
+    const said = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `if (Test-Path -LiteralPath ${psText(d)}) { 'da' }`], { cwd: dir, encoding: 'utf8' })
+    ok(said.trim() === 'da' && !existsSync(join(dir, 'MARKE.txt')), 'echte PowerShell: Der Pfad bleibt ein Pfad, der Ordnername wird nicht ausgeführt')
   }
 
   console.log('Adressen im eigenen Netz')
@@ -151,10 +144,6 @@ try {
   turns.stop(); await sleep(5)
   ok(stopped.join() === 'c,d' && !turns.busy && told.join() === 'a', 'Anhalten beendet den laufenden')
   ok(!await turns.start(async () => null, () => undefined) && !turns.busy && await turns.start(async () => { throw new Error('x') }, () => undefined).then(() => false, () => !turns.busy), 'geht der Start nicht, ist danach alles frei')
-  const ctl = new AbortController(), t0 = Date.now()
-  setTimeout(() => ctl.abort(), 60)
-  const err = await download('http://x/', join(dir, 'laden.exe'), () => undefined, ctl.signal, (async () => { throw new Error('Netz weg') }) as typeof fetch, 4000).then(() => null, e => e as Error)
-  ok(!!err && Date.now() - t0 < 1500, `Abbrechen wirkt auch in der Pause zwischen zwei Download-Versuchen (${Date.now() - t0} ms)`)
 } finally { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* noch gesperrt */ } }
 
 console.log(failed ? `\n${failed} Fehler` : '\nNahtstellen: alles in Ordnung')

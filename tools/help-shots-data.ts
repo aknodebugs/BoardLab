@@ -4,17 +4,15 @@
 //   Entwurf.boardlab     die Platine, die dabei entsteht
 //   Demo Motortreiber.boardlab, Demo ohne Bahnen.kicad_pcb   die Beispielplatine als Projekt und ohne Leiterbahnen
 //   Grundplatine.boardlab, Modul.boardlab, Anzeige.boardlab   drei kleine Platinen für „Mehrere Platinen“
-//   beispiel.json        Umfang und Prüffragen der mitgelieferten Wissensbasis, Modellwahl für einen erfundenen Rechner, die beiden
+//   beispiel.json        Umfang der mitgelieferten Wissensbasis, die beiden
 //                        neuesten Versionen aus CHANGELOG.md (Update-Fenster), Zahl der GND-Pads der Beispielplatine
 //   npx tsx tools/help-shots-data.ts <Zielordner> [nur=entwurf|platinen|beispiel]
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runEntwurf, type EntwurfProgress } from '../src/assistant/entwurf'
-import { EVAL_TASKS } from '../src/assistant/evalTasks'
-import { hardwareLine, recommend, type Hardware } from '../src/assistant/hardware'
 import { parsePack } from '../src/assistant/knowledge'
-import { sessionRunner } from '../src/assistant/tune'
+import { sessionRunner } from './sessionRunner'
 import { WISSEN_PACK } from '../src/assistant/wissenPack.gen'
 import { demoKicadPcb } from '../src/core/demo'
 import { saveProject } from '../src/core/edit/project'
@@ -48,13 +46,11 @@ if (want('platinen')) {
   platine('Anzeige', 40, [teil('J6', 'Anzeige', H, N, 6, 10), teil('R9', '330', R, ['+5V', 'GND'], 20, 15, { dx: 1.9, lcsc: 'C17630' })])
 }
 if (want('beispiel')) {
-  const docs = WISSEN_PACK.map(p => parsePack(p.text, p.file)), demo = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
-  const hw: Hardware = { os: 'windows', cpu: 'Prozessor mit 8 Kernen', cores: 16, ramGB: 32, freeRamGB: 20, gpus: [{ name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', vramGB: 12, integrated: false }], unified: false, diskFreeGB: 480 }
+  const docs = WISSEN_PACK.map(p => parsePack(p.text, p.file))
   const versions = readFileSync(join(import.meta.dirname, '..', 'CHANGELOG.md'), 'utf8').replace(/\r\n/g, '\n').split(/^## /m).slice(1, 3).map(t => ({ version: t.slice(0, t.indexOf('\n')).trim(), date: '', title: '', notes: t.slice(t.indexOf('\n') + 1).trim() }))
   writeFileSync(join(out, 'beispiel.json'), JSON.stringify({
-    wissen: { hilfe: TOPICS.length, docs: docs.length, chunks: docs.reduce((n, d) => n + d.sections.length, 0), quiz: docs.reduce((n, d) => n + d.quiz.length, 0), fragen: docs.slice(0, 7).map(d => ({ q: d.quiz[0].q, doc: d.id })) },
-    lokal: { hw, line: hardwareLine(hw), recs: recommend(hw), ollama: { installed: true, running: true, version: '0.30.6', models: ['qwen3:8b'], canInstall: true } },
-    aufgaben: EVAL_TASKS.map(t => ({ id: t.id, title: t.title })), versions, gnd: demo.footprints.flatMap(f => f.pads).filter(p => demo.nets[p.net] === 'GND').length
+    wissen: { hilfe: TOPICS.length, docs: docs.length, chunks: docs.reduce((n, d) => n + d.sections.length, 0) },
+    versions
   }))
 }
 if (want('entwurf')) {

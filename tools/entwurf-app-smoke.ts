@@ -1,7 +1,8 @@
-// Autonomer Entwurf in der gebauten Desktop-App – mit echtem lokalen Modell (Ollama):
+// Autonomer Entwurf in der gebauten Desktop-App – ist Claude Code angemeldet, liest Claude den Auftrag (zählt zum Abo), sonst
+// geht es ohne Sprachmodell:
 // Assistent → „Neue Platine entwerfen", Auftrag eingeben, Rückfragen beantworten, warten bis zur Freigabe,
 // Bewertung und Fertigungsordner prüfen. Mit Bildordner entstehen dazu die Hilfebilder (help/ und docs/img/).
-//   npx electron-vite build && npx tsx tools/entwurf-app-smoke.ts [modell] [--bilder]
+//   npx electron-vite build && npx tsx tools/entwurf-app-smoke.ts [--bilder]
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const model = process.argv.find((a, i) => i > 1 && !a.startsWith('--')) ?? 'qwen3:14b', pictures = process.argv.includes('--bilder')
+const pictures = process.argv.includes('--bilder')
 const PORT = 9338, data = mkdtempSync(join(tmpdir(), 'boardlab-entwurf-'))
 const W = 1440, H = 900
 const HELP = join(root, 'src/renderer/public/help'), DOCS = join(root, 'docs/img')
@@ -73,13 +74,9 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false })
   await sleep(2500)
 
-  ok(await click('.assist .amode button', 'Lokal'), 'auf Lokal umgeschaltet')
-  for (let i = 0; i < 20 && !(await js<boolean>(`return !!document.querySelector('.assist select option[value^="local:"]')`)); i++) await sleep(500)
-  await js(`const s = document.querySelector('.assist select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify('local:ollama:' + model)}); s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 600)); return 1`)
-  ok(await click('.assist .aentwurf', 'Neue Platine entwerfen'), 'Knopf „Neue Platine entwerfen" im Assistenten')
+  ok(await js<boolean>(`const b = document.querySelector('.assist button[aria-label="Entwerfen"]'); b?.click(); await new Promise(r => setTimeout(r, 500)); return !!b`), 'Knopf „Entwerfen" im Assistenten')
   ok(await js<boolean>(`return !!document.querySelector('.entwurfdlg textarea')`), 'Entwurfsfenster offen')
   await js(`const a = document.querySelector('.entwurfdlg textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(a, ${JSON.stringify(TEXT)}); a.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 300)); return 1`)
-  ok(/qwen|Modell|lokal/i.test(await js<string>(`return document.querySelector('.entwurfdlg')?.innerText ?? ''`)), 'Fenster nennt das Sprachmodell')
   await shot('assistant-entwurf-start', { 1: '.entwurfdlg .wadd', 2: '.entwurfdlg .eexamples', 3: '.entwurfdlg .dlgbtns .primary' })
   ok(await click('.entwurfdlg .dlgbtns button', 'Entwerfen'), 'Entwerfen gestartet')
 
@@ -122,7 +119,6 @@ try {
   console.log('  Runden: ' + await js<string>(`return document.querySelector('.entwurfdlg .erounds')?.innerText.replace(/\\s+/g, ' ') ?? ''`))
   ok(/bestellfertig/i.test(score), 'Ergebnis bestellfertig')
   ok(await js<boolean>(`return [...document.querySelectorAll('.entwurfdlg .ephase')].every(e => e.className.includes('fertig'))`), 'alle Phasen fertig')
-  ok(!!(await js<boolean>(`return !!document.querySelector('.entwurfdlg .eassess')`)), 'Einschätzung des Modells da')
   ok(await js<boolean>(`return [...document.querySelectorAll('.entwurfdlg .dlgbtns button')].some(b => b.textContent.startsWith('Ordner'))`), 'Knopf „Ordner mit Fertigungsdaten öffnen"')
   folder = await js<string>(`const s = await window.boardlab.chat.entwurfState(); return s?.last?.folder ?? ''`)
   if (folder && existsSync(folder)) { const f = readdirSync(folder); console.log('  Ordner: ' + f.join(', ')); ok(f.some(x => x.endsWith('_Fertigung.zip')) && f.includes('Bericht.md'), 'Fertigungs-ZIP und Bericht abgelegt') }

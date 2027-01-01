@@ -12,9 +12,6 @@ export const REPLACED: Record<string, string> = {
   set_net_class: 'set_net_rules', set_net_current: 'set_net_rules', set_diff_pair: 'set_net_rules', set_net_color: 'set_net_rules',
   guided_review: 'review_board'
 }
-/** In der App bleiben diese sichtbar: Die kompakte Werkzeugauswahl der lokalen Modelle (assistant/local.ts) arbeitet mit ihnen */
-export const KEEP_LIVE = new Set(['move_component', 'set_net_class', 'set_net_color'])
-
 export function registerHandTools(tool: ToolFn, s: Session) {
   const n = () => z.number(), pos = () => z.number().positive().max(1500), pt = z.object({ x: n(), y: n() }), edge = z.enum(['left', 'right', 'top', 'bottom'])
   const dry = z.boolean().optional().describe('nur vorrechnen, nichts ändern'), pins = z.array(z.string())

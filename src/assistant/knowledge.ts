@@ -1,22 +1,22 @@
 // Wissensbasis des Assistenten: Fachtexte (Grundwissen-Paket, Hilfe, eigene Dateien, Korrekturen) in Abschnitte
-// zerlegt, durchsuchbar über Wortsuche (BM25) und – wenn ein Einbettungsmodell da ist – über Bedeutung (Vektoren).
-// Gespeichert wird im Benutzerordner, nicht im Programm: Ein Update ersetzt nur das Grundwissen-Paket, alles Eigene,
-// Korrekturen und Gelerntes (Fragen-Anker) bleiben erhalten.
+// zerlegt und über eine Wortsuche (BM25) durchsuchbar. Gespeichert wird im Benutzerordner, nicht im Programm:
+// Ein Update ersetzt nur das Grundwissen-Paket, alles Eigene und alle Korrekturen bleiben erhalten.
+// Fassungen bis 0.24 haben dort auch Lernstände und Vektoren lokaler Modelle abgelegt. Sie werden nicht mehr
+// benutzt, aber auch nicht gelöscht: Was in der Datei steht, bleibt beim Speichern erhalten.
 import { createHash } from 'node:crypto'
-import { within } from '../net/timeLimit'
-import { localFetch } from './local'
 
 export type Source = 'grund' | 'hilfe' | 'eigen' | 'korrektur'
 export interface Chunk {
-  /** Dokument#Abschnitt – bleibt bei Textänderungen gleich, damit Gelerntes am Abschnitt hängen bleibt */
+  /** Dokument#Abschnitt – bleibt bei Textänderungen gleich */
   id: string
   source: Source
   doc: string
   title: string
   text: string
   hash: string
+  /** aus Fassungen bis 0.24, nur noch aufbewahrt */
   vec?: number[]
-  /** gelernte Fragen, die zu diesem Abschnitt führen (Text für die Wortsuche, Vektoren für die Bedeutungssuche) */
+  /** in Fassungen bis 0.24 gelernte Fragen, die zu diesem Abschnitt führen; ihr Text hilft der Wortsuche weiter */
   anchors?: { q: string; vec?: number[] }[]
 }
 export interface QuizItem { doc: string; q: string; expect: string[][] }
@@ -114,59 +114,20 @@ function bm25Score(ix: Bm25, q: string[], i: number): number {
   }
   return s
 }
-export const cosine = (a: number[], b: number[]) => {
-  let d = 0, x = 0, y = 0
-  for (let i = 0; i < a.length && i < b.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i] }
-  return x && y ? d / Math.sqrt(x * y) : 0
-}
-
-// ---------- Einbettung (Ollama) ----------
-export type Embedder = (texts: string[], kind: 'doc' | 'query') => Promise<number[][]>
-export const EMBED_MODEL = 'nomic-embed-text'
-/** nomic-embed-text erwartet Vorsilben für Dokumente und Suchanfragen. ms: Zeitgrenze je Anfrage (höchstens 16 Texte) */
-export function ollamaEmbedder(base: string, model = EMBED_MODEL, f: typeof fetch = fetch, signal?: AbortSignal, ms = 180000): Embedder {
-  return async (texts, kind) => {
-    const out: number[][] = []
-    for (let i = 0; i < texts.length; i += 16) {
-      const input = texts.slice(i, i + 16).map(t => (/nomic/.test(model) ? (kind === 'doc' ? 'search_document: ' : 'search_query: ') : '') + t.slice(0, 6000))
-      const r = await localFetch(f, base + '/api/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, input, keep_alive: '10m' }), signal: within(ms, signal) })
-      if (!r.ok) throw new Error(`Einbettung mit ${model} fehlgeschlagen (${r.status}): ${(await r.text().catch(() => '')).slice(0, 200)}`)
-      const j = await r.json() as { embeddings?: number[][] }
-      if (!j.embeddings?.length) throw new Error(`${model} lieferte keine Vektoren.`)
-      out.push(...j.embeddings.map(v => v.map(x => Math.round(x * 1e4) / 1e4)))
-    }
-    return out
-  }
-}
-
 // ---------- Speicher ----------
-export interface LearnState {
-  model: string
-  /** so viele Abschnitte bekommt das Modell je Frage */
-  k: number
-  ok: number; total: number
-  /** vor dem Anlernen (erste Runde) */
-  first: { ok: number; total: number }
-  rounds: number
-  seconds: number
-  /** Stand des Grundwissens beim letzten Anlernen */
-  pack: string
-  at: string
-  /** Fragen, die noch nicht sitzen */
-  weak: string[]
-}
 export interface KnowledgeState {
   schema: 1
-  /** womit die Vektoren gerechnet sind (andere Vektoren passen nicht zusammen) */
+  /** womit aufbewahrte Vektoren gerechnet sind */
   embedModel?: string
   /** Stand je Dokument (Hash) – zeigt nach einem Update, was neu oder geändert ist */
   docs: Record<string, { source: Source; title: string; hash: string; at: string }>
   chunks: Chunk[]
-  learned: Record<string, LearnState>
+  /** Lernstände lokaler Modelle aus Fassungen bis 0.24, nur noch aufbewahrt */
+  learned: Record<string, { at: string }>
 }
 export const emptyState = (): KnowledgeState => ({ schema: 1, docs: {}, chunks: [], learned: {} })
 
-export interface Hit { chunk: Chunk; score: number; lex: number; sem: number }
+export interface Hit { chunk: Chunk; score: number }
 
 export class Knowledge {
   st: KnowledgeState
@@ -189,7 +150,7 @@ export class Knowledge {
     }
   }
 
-  /** Dokument ersetzen; Vektoren und Anker unveränderter Abschnitte bleiben, Anker geänderter Abschnitte ebenfalls. */
+  /** Dokument ersetzen; Aufbewahrtes aus älteren Fassungen bleibt am Abschnitt, Vektoren nur bei unverändertem Text. */
   put(doc: string, source: Source, title: string, hash: string, chunks: Chunk[]) {
     const old = new Map(this.st.chunks.filter(c => c.doc === doc).map(c => [c.id, c]))
     const next = chunks.map(c => {
@@ -208,115 +169,23 @@ export class Knowledge {
     for (const id of d.removed) this.remove(id)
     return d
   }
-  /** Dokumente, die nach einem Zeitpunkt neu oder geändert wurden (für „kurz" nach einem Update) */
-  freshSince(at: string | undefined, source: Source = 'grund') { return Object.entries(this.st.docs).filter(([, d]) => d.source === source && (!at || d.at > at)).map(([id]) => id) }
   remove(doc: string) { this.st.chunks = this.st.chunks.filter(c => c.doc !== doc); delete this.st.docs[doc]; this.dirty() }
 
-  /** Abschnitte ohne Vektoren nachrechnen. full = alle neu („komplett"). */
-  async embed(e: Embedder, model: string, onProgress?: (done: number, total: number) => void, full = false, signal?: AbortSignal) {
-    if (this.st.embedModel !== model) {
-      // Vektoren zweier Modelle passen nicht zusammen: erst alle alten weg – nach einem Abbruch fehlen sie nur und werden nachgerechnet
-      for (const c of this.st.chunks) { delete c.vec; for (const a of c.anchors ?? []) delete a.vec }
-      this.st.embedModel = model
-    }
-    const todo = this.st.chunks.filter(c => full || !c.vec)
-    for (let i = 0; i < todo.length; i += 16) {
-      if (signal?.aborted) return
-      const part = todo.slice(i, i + 16)
-      const vs = await e(part.map(c => `${c.title}\n${c.text}`), 'doc')
-      part.forEach((c, k) => { c.vec = vs[k] })
-      onProgress?.(Math.min(i + 16, todo.length), todo.length)
-    }
-    // Anker ohne Vektor nachrechnen
-    const anchors = this.st.chunks.flatMap(c => (c.anchors ?? []).filter(a => full || !a.vec))
-    for (let i = 0; i < anchors.length; i += 16) {
-      if (signal?.aborted) return
-      const part = anchors.slice(i, i + 16), vs = await e(part.map(a => a.q), 'query')
-      part.forEach((a, k) => { a.vec = vs[k] })
-    }
-  }
-
-  /** Suche: Wort- und Bedeutungsrang zusammengeführt (Reciprocal Rank Fusion), gelernte Anker zählen mit. */
-  async search(q: string, k = 4, e?: Embedder, only?: Source[]): Promise<Hit[]> {
+  /** Wortsuche: Abschnitte nach Treffern, der beste zuerst mit 1. */
+  search(q: string, k = 4): Hit[] {
     const cs = this.st.chunks, ix = this.index(), qt = tokens(q)
     if (!cs.length) return []
-    const lex = cs.map((_, i) => bm25Score(ix, qt, i))
-    let sem: number[] = cs.map(() => 0)
-    if (e && this.st.embedModel && cs.some(c => c.vec)) {
-      try {
-        const [qv] = await e([q], 'query')
-        sem = cs.map(c => Math.max(c.vec ? cosine(qv, c.vec) : 0, ...(c.anchors ?? []).map(a => a.vec ? cosine(qv, a.vec) + 0.02 : 0)))
-      } catch { /* ohne Einbettung weiter mit Wortsuche */ }
-    }
-    // beide Werte auf 0…1 bringen: Wortsuche relativ zum besten Treffer, Bedeutung relativ zum Durchschnitt –
-    // so gewinnt ein seltenes, genau getroffenes Wort (Bauteilnummer) ebenso wie eine sinngleiche Umschreibung
-    const maxL = Math.max(...lex), semOn = sem.some(x => x > 0)
-    const mean = semOn ? sem.reduce((a, x) => a + x, 0) / sem.length : 0, maxS = semOn ? Math.max(...sem) : 0
-    const hits: Hit[] = cs.map((chunk, i) => {
-      const l = maxL > 0 ? lex[i] / maxL : 0, s = semOn && maxS > mean ? Math.max(0, (sem[i] - mean) / (maxS - mean)) : 0
-      return { chunk, lex: lex[i], sem: sem[i], score: semOn ? 0.55 * l + 0.45 * s : l }
-    })
-    // Untergrenze gegen Allerweltswörter; bei wenigen Abschnitten sind die Werte der Wortsuche von sich aus klein
+    const lex = cs.map((_, i) => bm25Score(ix, qt, i)), most = Math.max(...lex)
+    // Untergrenze gegen Allerweltswörter; bei wenigen Abschnitten sind die Werte von sich aus klein
     const least = Math.min(0.5, 0.15 * Math.log(1 + cs.length))
-    return hits.filter(h => (h.lex > least || h.sem > 0.55) && (!only || only.includes(h.chunk.source))).sort((a, b) => b.score - a.score).slice(0, k)
-  }
-
-  /** Frage als Anker an einen Abschnitt hängen (Gelerntes; übersteht Updates des Abschnitts). */
-  async anchor(chunkId: string, q: string, e?: Embedder) {
-    const c = this.st.chunks.find(x => x.id === chunkId)
-    if (!c) return false
-    c.anchors ??= []
-    if (c.anchors.some(a => a.q === q)) return false
-    const vec = e && this.st.embedModel ? (await e([q], 'query').catch(() => [undefined]))[0] : undefined
-    c.anchors.push({ q, ...(vec ? { vec } : {}) })
-    if (c.anchors.length > 24) c.anchors.splice(0, c.anchors.length - 24)
-    this.dirty()
-    return true
+    return cs.map((chunk, i) => ({ chunk, lex: lex[i], score: most > 0 ? lex[i] / most : 0 })).filter(h => h.lex > least).sort((a, b) => b.score - a.score).slice(0, k).map(({ chunk, score }) => ({ chunk, score }))
   }
 
   stats() {
     const by = (s: Source) => ({ docs: Object.values(this.st.docs).filter(d => d.source === s).length, chunks: this.st.chunks.filter(c => c.source === s).length })
     return {
       grund: by('grund'), hilfe: by('hilfe'), eigen: by('eigen'), korrektur: by('korrektur'),
-      chunks: this.st.chunks.length, vectors: this.st.chunks.filter(c => c.vec).length,
-      anchors: this.st.chunks.reduce((a, c) => a + (c.anchors?.length ?? 0), 0), embedModel: this.st.embedModel ?? null
+      chunks: this.st.chunks.length
     }
   }
 }
-
-/** Fundstellen als Block für das Modell; Quellen nummeriert, damit es sie nennen kann. */
-export function contextBlock(hits: Hit[]): string {
-  if (!hits.length) return ''
-  return 'Nachschlagewerk (aus der BoardLab-Wissensbasis – stützt sich auf geprüftes Fachwissen; nutze es, wenn es zur Frage passt, und nenne die Quelle als [1], [2] …):\n'
-    + hits.map((h, i) => `[${i + 1}] ${h.chunk.title}${h.chunk.source === 'korrektur' ? ' (Korrektur des Nutzers – hat Vorrang)' : h.chunk.source === 'eigen' ? ' (eigene Unterlage des Nutzers)' : ''}\n${h.chunk.text}`).join('\n\n')
-}
-
-/** Ist die Antwort im Sinn der erwarteten Begriffe richtig? Jede Gruppe muss mit einer Alternative vorkommen. */
-export function quizOk(answer: string, expect: string[][]): boolean {
-  // Formelschreibweise (LaTeX) und Bindestriche zwischen Zahl und Einheit („100-nF“) wie Fließtext behandeln
-  const plain = answer.replace(/\\text\{([^}]*)\}/g, '$1').replace(/\{,\}/g, ',').replace(/\\[,;! ]/g, ' ').replace(/\\(times|cdot)/g, '·').replace(/\$/g, '').replace(/(\d)-(?=[A-Za-zµΩ])/g, '$1 ')
-  const a = fold(plain).replace(/\s+/g, ' ').replace(/(\d) (?=[a-z])/g, '$1')
-  return expect.every(g => g.some(x => hasTerm(a, fold(x).replace(/(\d) (?=[a-z])/g, '$1'))))
-}
-/** Kommt der Begriff vor? Wörter auch als Teil („abblockkondensator"), Zahlen nur ganz: „1a" steckt nicht in „11a" oder „0,1a", „10" nicht in „100". */
-function hasTerm(text: string, term: string): boolean {
-  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
-    const before = /^\d/.test(term) && /\d[.,]?$/.test(text.slice(Math.max(0, i - 2), i)), after = /\d$/.test(term) && /^[.,]?\d/.test(text.slice(i + term.length))
-    if (!before && !after) return true
-  }
-  return false
-}
-
-// ---------- Entscheidungen ----------
-/** Fragen, die eine Entscheidung verlangen (Bauteilwahl, Verlegung, Aufbau …) */
-export const isDecision = (q: string) => /\b(welche[rsn]?|was (nehm|empfiehl|ist besser)|soll(te)? ich|besser|lieber|empfiehlst|entscheid|wähl|auswahl|vergleich|vs\.?|oder)\b/i.test(q)
-  && /\b(bauteil|kondensator|widerstand|regler|ldo|buck|mosfet|transistor|diode|tvs|stecker|footprint|gehäuse|lage|aufbau|verleg|leg|bahn|via|fläche|masse|routing|platzier|material|fertiger|oberfläche|schnittstelle|filter|schutz|nehm|nutz|verwend|einsetz)/i.test(q)
-export const DECISION_FORMAT = [
-  'Antworte auf diese Entscheidungsfrage klar gegliedert, genau mit diesen fett gesetzten Überschriften (sprich den Nutzer mit „du“ an):',
-  '**Empfehlung:** ein bis zwei Sätze – was konkret (Bauteilart, Wert, Lage, Verlegung).',
-  '**Warum:** 2–4 Stichpunkte mit Zahlen, wo es geht.',
-  '**Alternativen:** wann etwas anderes besser wäre.',
-  '**Risiken und Prüfen:** was schiefgehen kann und was der Nutzer im Datenblatt oder in BoardLab nachprüfen soll.',
-  '**Nächster Schritt:** was jetzt zu tun ist (gern mit dem passenden BoardLab-Werkzeug).',
-  'Rechenwerte (Bahnbreite, Abstand, Impedanz …) holst du mit den Rechner-Werkzeugen statt sie zu schätzen. Fehlt eine wichtige Angabe (Strom, Spannung, Stückzahl …), nimm einen üblichen Wert an und sag, welchen.'
-].join('\n')

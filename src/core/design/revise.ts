@@ -838,7 +838,7 @@ export function looksLikeChange(text: string): boolean {
 /**
  * Schema für die Deutung eines Nachtrags durch ein Sprachmodell: REQUIREMENTS_SCHEMA plus Ergänzungen (extras),
  * „fehlt im Baukasten" (missing) und die Anzahlen der Eingänge und Taster – genau das, was revisePrompt verlangt.
- * Lokale Server erzwingen das Schema als Grammatik; ohne diese Felder könnte das Modell sie gar nicht ausgeben.
+ * Ohne diese Felder ließe das Modell sie weg.
  */
 export const REVISE_SCHEMA: object = (() => {
   const base = REQUIREMENTS_SCHEMA as { type: string; properties: Record<string, object>; required: string[] }

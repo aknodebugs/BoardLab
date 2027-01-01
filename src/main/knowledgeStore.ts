@@ -1,12 +1,12 @@
-// Wissensbasis auf der Platte und Lernstand je Server und Modell – ohne Electron, damit es sich testen lässt (tests/knowledge.ts).
+// Wissensbasis auf der Platte – ohne Electron, damit es sich testen lässt (tests/knowledge.ts).
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { sha, type KnowledgeState, type LearnState } from '../assistant/knowledge'
+import { sha, type KnowledgeState } from '../assistant/knowledge'
 import { replaceFile } from '../net/heim'
 
 const read = (file: string): KnowledgeState | undefined => {
   try { const s = JSON.parse(readFileSync(file, 'utf8')) as KnowledgeState; return s?.schema === 1 && Array.isArray(s.chunks) && s.docs && s.learned ? s : undefined } catch { return undefined }
 }
-/** Woran sich erkennen lässt, ob ein Dokument oder Lernstand geändert wurde (auch nur angelernt: Vektoren, gemerkte Fragen) */
+/** Woran sich erkennen lässt, ob ein Dokument geändert wurde; zählt auch, was ältere Fassungen daneben ablegen (Vektoren, gemerkte Fragen, Lernstände) */
 function marks(s: KnowledgeState): Map<string, string> {
   const m = new Map(Object.entries(s.docs).map(([id, d]) => ['d' + id, `${d.hash} ${d.at}`])), more = new Map<string, string>()
   for (const c of s.chunks) more.set(c.doc, `${more.get(c.doc) ?? ''}|${c.vec ? 1 : 0}${(c.anchors ?? []).map(a => a.q).join('~')}`)
@@ -29,7 +29,7 @@ export function mergeKnowledge(s: KnowledgeState, disk: KnowledgeState, base: Ma
     if (!b) { if (w === 'da') { delete s.docs[id]; take.add(id); hit = true } continue }
     if (w === 'da' || !a || b.hash !== a.hash && b.at > a.at) { s.docs[id] = b; take.add(id); hit = true; continue }
     if (a.hash !== b.hash) continue
-    // derselbe Text, in beiden angelernt: Vektoren und Fragen zusammenlegen. In den vorhandenen Abschnitten, ein laufendes Anlernen hält sie fest
+    // derselbe Text, eine ältere Fassung im anderen Fenster hat angelernt: Vektoren und Fragen aufbewahren
     const o = new Map(disk.chunks.filter(c => c.doc === id).map(c => [c.id, c]))
     for (const c of s.chunks) { const d = c.doc === id ? o.get(c.id) : undefined; if (!d) continue; if (!c.vec && d.vec && vec) c.vec = d.vec; const add = (d.anchors ?? []).filter(x => !c.anchors?.some(y => y.q === x.q)); if (add.length) c.anchors = [...add.map(x => vec ? x : { q: x.q }), ...(c.anchors ?? [])].slice(-HOLD); hit = true }
   }
@@ -90,21 +90,6 @@ export function knowledgeFile(file: string) {
       })
     }
   }
-}
-
-// Dasselbe Modell kann auf zwei Servern liegen – jeder hat seinen Lernstand. Ältere Fassungen merkten sich nur den Modellnamen.
-type Learned = Record<string, LearnState>
-export const learnKey = (server: string, model: string) => `${server}:${model}`
-export const learnedFor = (l: Learned, server: string, model: string): LearnState | undefined => l[learnKey(server, model)] ?? l[model]
-/** Für die Oberfläche: jeder Stand unter seinem Schlüssel, dazu unter dem bloßen Modellnamen der jüngste */
-export function learnedView(l: Learned): Learned {
-  const out: Learned = {}
-  for (const [k, s] of Object.entries(l)) { out[k] ??= s; if (!out[s.model] || s.at > out[s.model].at) out[s.model] = s }
-  return out
-}
-/** key: Schlüssel (nur dieser Server) oder Modellname (überall) */
-export function forgetLearned(l: Learned, key: string): void {
-  for (const [k, s] of Object.entries(l)) if (k === key || s.model === key || (k === s.model && key.endsWith(':' + k))) delete l[k]
 }
 
 /** Kennung einer eigenen Unterlage. Noch einmal hinzugefügt, ersetzt sie sich selbst – auch, wenn sie aus einer älteren Fassung stammt. */
