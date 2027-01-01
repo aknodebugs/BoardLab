@@ -21,7 +21,7 @@ import { afterStep } from './stages'
 import { fit } from './fit'
 import { registerFormAsk, type FormAsk } from './askForm'
 import { REVIEW_TEXT, reviewShape } from './reviewBoard'
-import { pageFit } from './seiten'
+import { pageFit, pageOf } from './seiten'
 import { flowHelp } from './prompts'
 import { MCU_IDS } from '../core/design/controllers'
 import { FN_KINDS } from '../core/design/functions'
@@ -116,7 +116,6 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     }) as never)
   }
   /** Lange Liste seitenweise: ohne limit/offset wie bisher die ganze Liste */
-  const page = <R>(l: R[], a: { limit?: number; offset?: number }) => a.limit === undefined && a.offset === undefined ? l : { total: l.length, offset: a.offset ?? 0, items: l.slice(a.offset ?? 0, (a.offset ?? 0) + (a.limit ?? 100)) }
   const paging = { limit: z.number().int().min(1).max(1000).optional().describe('¦höchstens so viele Einträge'), offset: z.number().int().min(0).optional().describe('¦so viele Einträge überspringen') }
   const mm = (hi = 1500) => z.number().positive().max(hi)
   const format = z.enum(['json', 'markdown']).optional().describe('¦json (Standard) oder markdown zum Weitergeben')
@@ -219,7 +218,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
 
   // Stückliste und Datenblätter
   tool('parts_table', 'Alle Bauteile mit Wert, Footprint, LCSC-Nummer, mpn, dnp, eigenen Feldern und Abweichungen zwischen Schaltplan und Platine.¦ Grundlage für Stückliste und Bestellung.',
-    { group: z.boolean().optional().describe('¦true = gleiche Bauteile zusammenfassen (kürzer)'), ...paging }, a => { const r = s.partsTable(a) as { parts?: unknown[] }; return a.group || !r.parts ? r : { ...r, parts: pageFit(r.parts, a, 'parts_table') } }, true)
+    { group: z.boolean().optional().describe('¦true = gleiche Bauteile zusammenfassen (kürzer)'), ...paging }, a => { const r = s.partsTable(a) as { parts?: unknown[]; groups?: unknown[] }; const k = a.group ? 'groups' : 'parts'; return r[k] ? { ...r, [k]: pageFit(r[k], a, 'parts_table') } : r }, true)
   tool('set_part_fields', 'Felder für ein oder mehrere Bauteile auf einmal setzen, in Schaltplan und Platine.¦ Ein anderer Footprint wird an derselben Stelle getauscht; leerer Text löscht ein Feld.',
     { refs: z.array(z.string()).min(1).max(1000).describe('¦Bezeichner, z. B. ["R1", "R2"]'), value: z.string().optional(), footprint: z.string().optional().describe('"Bibliothek:Name"'), lcsc: z.string().optional().describe('¦z. B. "C25804", "" löscht'), mpn: z.string().optional().describe('¦Hersteller-Teilenummer'), manufacturer: z.string().optional().describe('¦Hersteller'), dnp: z.boolean().optional().describe('true = nicht bestücken'), fields: z.record(z.string(), z.string()).optional().describe('¦eigene Felder, z. B. {"Bemerkung": "von Hand"}'), preview: z.boolean().optional().describe('true = nur die Änderungen zeigen') }, a => s.setPartFields(a))
   tool('datasheet_import', 'PDF-Datenblatt aus einem freigegebenen Ordner lesen und einem Bauteiltyp zuordnen: Grenzwerte, Pins, Referenz. Werte immer als „automatisch gelesen – bitte prüfen" weitergeben.¦ Gelesen wird mit Textregeln, ohne KI; auch Betriebsbedingungen, je mit Seite, Zitat und Konfidenz.',
@@ -229,7 +228,10 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   tool('datasheet_list', 'Dem Projekt zugeordnete Datenblätter mit Teilenummer, Bauteilen und Umfang des Gelesenen; jetzt datasheets mit action status.', {}, () => s.datasheetList(), true)
 
   // Platine
-  tool('list_components', 'Bauteile auf der Platine mit Lage (mm), Drehung, Seite; mit ref auch die Pads mit Netz¦ (ohne ref bis 40 Bauteile ebenso).', { ref: z.string().optional().describe('¦nur dieses Bauteil'), ...paging }, a => page(s.listComponents(a), a), true)
+  tool('list_components', 'Bauteile auf der Platine mit Lage (mm), Drehung, Seite; mit ref auch die Pads mit Netz¦ (ohne ref bis 40 Bauteile ebenso).', { ref: z.string().optional().describe('¦nur dieses Bauteil'), ...paging }, a => {
+    const l = s.listComponents(a); if (a.ref || !l.length || 'pads' in l[0]) return pageFit(l, a, 'list_components')
+    return { ...pageOf(l, a, 'list_components'), pads: 'Bei mehr als 40 Bauteilen weggelassen: mit ref oder gebündelt mit review_board {"read": "alle"}.' }
+  }, true)
   tool('list_nets', 'Netze der Platine mit den angeschlossenen Pads ("U1.3"). Längen, Vias und offene Verbindungen: net_overview.', { name: z.string().optional().describe('¦nur dieses Netz'), ...paging }, a => pageFit(s.listNets(a), a, 'list_nets'), true)
   tool('net_overview', 'Je Netz Klasse, Pads, Leiterbahnlänge je Lage, Vias, offene Verbindungen¦ (routed, open, single, empty). Zum Finden offener, langer oder via-reicher Netze.',
     { name: z.string().optional().describe('Netzname oder Muster ¦mit *, z. B. "D*"'), net_class: z.string().optional().describe('¦Klassenname, "" = ohne Klasse'), status: z.enum(['routed', 'open', 'single', 'empty']).optional(), sort: z.enum(['name', 'length', 'vias', 'pads', 'open']).optional().describe('¦Zahlen absteigend, Standard name'), limit: z.number().int().min(1).max(1000).optional().describe('¦Standard 100') },
