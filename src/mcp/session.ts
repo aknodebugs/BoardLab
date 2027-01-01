@@ -92,8 +92,7 @@ import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltages, setNetVoltageTool, type SetNetVoltageArgs, type VoltMap } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
-import type { Judged } from '../core/review/guided'
-import { carryJudged } from '../core/review/reviewTrail'
+import { carryJudged, sameTrace, traceOf, type Trace } from '../core/review/reviewTrail'
 import { padRoles } from '../core/review/voltages'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingOf, FAB_PROFILES, type DesignRules } from '../core/rules'
@@ -253,7 +252,7 @@ export interface Kept {
   /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
-  /** Urteile der KI je Projektnummer und Platine */ trail?: [number, [string, Judged[]][]][]
+  /** Urteile der KI je Projektnummer und Platine */ trail?: [number, [string, Trace][]][]
   /** genau dieser Stand ist im BoardLab-Fenster offen (mitarbeit.ts) */ shared?: boolean
   /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** EasyEDA-Projekt; ebenso */ easy?: Session['easy']; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
 }
@@ -281,11 +280,11 @@ function ringOk(drill: number, dia: number, fab: { name: string; viaRing: number
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b?.judged?.length) { const m = this.trail.get(this.docs) ?? new Map<string, Judged[]>(); m.set(b.name, b.judged); this.trail.set(this.docs, m) } if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) { const m = this.trail.get(this.docs) ?? new Map<string, Trace>(); m.set(b.name, traceOf(m.get(b.name), b)); this.trail.set(this.docs, m) } if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
   /** Urteile der KI je Projektnummer und Platine: Sie gehören zur Prüfung und überstehen jeden Wechsel des Stands (reviewTrail.ts) */
-  private trail = new Map<number, Map<string, Judged[]>>()
+  private trail = new Map<number, Map<string, Trace>>()
   /** b mit den jüngeren Urteilen dieses Projekts. Eine .boardlab-Datei enthält nur eine Platine, da zählt ihr Name nicht */
-  private reviewed(b: Board, one: boolean): Board { let r = b; for (const [n, l] of this.trail.get(this.docs) ?? []) if (one || n === b.name) r = carryJudged(l, r); return r }
+  private reviewed(b: Board, one: boolean): Board { let r = b; for (const [n, x] of this.trail.get(this.docs) ?? []) if (one || n === b.name) r = carryJudged(x.judged, r); return r }
   /** Merkt sich Vorgaben zu einem EasyEDA-Projekt (easyedaTools.ts) */
   onInputs?: (b: Board) => void
   /** Der offene Stand mit den gemerkten Vorgaben gilt als so geöffnet */
@@ -388,7 +387,7 @@ export class Session {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
-      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), trail: [...this.trail].map(([d, m]): [number, [string, Judged[]][]] => [d, [...m]]), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), trail: [...this.trail].map(([d, m]): [number, [string, Trace][]] => [d, [...m]]), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
@@ -505,8 +504,8 @@ export class Session {
     this.homes = join(before.homes, old.homes).set(homeKey(from), this.docs); this.exports = join(before.exports, old.exports)
     // Urteile beider Sitzungen; war dieselbe Datei hier schon offen, gehören sie zusammen
     const file = homeKey(this.file || from), here = (before.homes ?? []).find(([k]) => k === file)?.[1]
-    this.trail = new Map([...(old.trail ?? []).map(([d, m]): [number, Map<string, Judged[]>] => [d === old.docs ? this.docs : -1 - d, new Map(m)]), ...(before.trail ?? []).map(([d, m]): [number, Map<string, Judged[]>] => [d, new Map(m)])])
-    if (here !== undefined && here !== this.docs) this.rebind(here)
+    this.trail = new Map([...(old.trail ?? []).map(([d, m]): [number, Map<string, Trace>] => [d === old.docs ? this.docs : -1 - d, new Map(m)]), ...(before.trail ?? []).map(([d, m]): [number, Map<string, Trace>] => [d, new Map(m)])])
+    if (here !== undefined && here !== this.docs) this.rebind(here, this.now ?? undefined)
     if (this.now) this.board = this.reviewed(this.now, /\.boardlab$/i.test(this.file || from))
   }
   private snapNews(): string { const t = [this.renamed && ` Der gleichnamige Zwischenstand des anderen Projekts heißt jetzt „${this.renamed}".`, this.lost && ` Dafür ist der älteste Stand „${this.lost}" weggefallen.`].filter(Boolean).join(''); this.lost = this.renamed = ''; return t }
@@ -579,7 +578,7 @@ export class Session {
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
     const at = demo || !/\.boardlab$/i.test(p) ? null : stampOf(p), b = more0 ? { ...loadProject(gunzipSync(readFileSync(p)).toString('utf8')), name: which.name } : this.load(p, a.board)
     const left = this.leave()
-    this.switched(); this.file = demo ? '' : p; this.stamp = at; const was = this.file ? this.homes.get(homeKey(this.file)) : undefined; if (was !== undefined) this.rebind(was)
+    this.switched(); this.file = demo ? '' : p; this.stamp = at; const was = this.file ? this.homes.get(homeKey(this.file)) : undefined; if (was !== undefined) this.rebind(was, b)
     // Wer die Datei neu öffnet, verwirft Änderungen an der Platine, nicht das Ergebnis der Prüfung
     this.opened = b; this.board = this.reviewed(b, /\.boardlab$/i.test(this.file)); if (this.file) { const k = homeKey(this.file); this.homes.set(k, this.docs); this.exports.delete(k) }
     this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null
@@ -886,9 +885,9 @@ export class Session {
     return { restored: name, switched: older ? `Dieser Zwischenstand ist älter als die Fassung, die inzwischen in ${this.file} steht. Er ist jetzt offen; will save_project diese Fassung ersetzen, entscheidet der Nutzer.` : `Dieser Zwischenstand gehört zu einem anderen Projekt („${plainName(x.board.name)}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
   }
   /** Projekt was ist wieder das offene: Zwischenstände und Dateien zählen unter der neuen Nummer weiter */
-  private rebind(was: number) {
+  private rebind(was: number, /** Unter dem Dateinamen liegt jetzt diese Platine */ b?: Board) {
     // Urteile aus beiden Nummern behalten, je Platine die jüngeren
-    const old = this.trail.get(was); if (old) { const now = this.trail.get(this.docs) ?? new Map<string, Judged[]>(); for (const [n, l] of old) now.set(n, carryJudged(l, { ...emptyBoard(n), judged: now.get(n) }).judged!); this.trail.set(this.docs, now); this.trail.delete(was) }
+    const old = this.trail.get(was); if (old && (!b || [...old.values()].some(x => sameTrace(x, b)))) { const now = this.trail.get(this.docs) ?? new Map<string, Trace>(); for (const [n, x] of old) { const had = now.get(n); now.set(n, had ? { ...had, first: x.first, judged: carryJudged(x.judged, { ...emptyBoard(n), judged: had.judged }).judged ?? [] } : x) } this.trail.set(this.docs, now); this.trail.delete(was) }
     for (const [k, y] of this.snaps) if (y.doc === was) this.snaps.set(k, { ...y, doc: this.docs })
     for (const m of [this.homes, this.exports]) for (const [k, d] of m) if (d === was) m.set(k, this.docs)
   }
