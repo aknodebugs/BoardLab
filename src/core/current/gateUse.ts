@@ -51,11 +51,13 @@ export function gateUse(c: GateCtx, f: Footprint): GateUse {
     /** Netze der geregelten Seite: Was von dort auf die Ansteuerung zurückführt, ist eine Rückführung */
     const load = [...(P ? [d] : [s, ...(s === undefined || low(s) ? [d] : [])])].filter((n): n is number => n !== undefined && !c.gnd(n))
     const linked = (n: number, k = 0, past = new Set<number>([g]), side = load): boolean => side.includes(n) || k < 4 && !past.has(n) && c.volts(n) === undefined && !rail(n) && (past.add(n), c.on(n).some(x => /^(R|RV|L|F|FB|D|NT|JP)$/.test(prefix(x)) && c.nets(x).some(m => m !== n && !c.gnd(m) && linked(m, k + 1, past, side))))
-    /** Drossel mit Freilauf am Transistor: Nur ein Schaltregler braucht beides */
-    const coil = [s, d].some(n => n !== undefined && !c.gnd(n) && c.on(n).some(x => x !== f && prefix(x) === 'L' && c.nets(x).length === 2) && c.on(n).some(x => x !== f && (/^(D|CR)$/.test(prefix(x)) && !ZENER_RE.test(c.text(x).toUpperCase()) || /^(Q|T|M)$/.test(prefix(x)) && role(x, n).some(y => SRC.test(y) || DRN.test(y)) && !c.nets(x).some(m => m !== n && (m === s || m === d)))))
+    /** Drossel mit Freilauf am Schaltknoten: Nur ein Schaltregler braucht beides. Eine Schiene mit fester Spannung oder Stützkondensator ist keiner, auch wenn dort die Drossel eines anderen Wandlers sitzt */
+    const coil = load.some(n => c.volts(n) === undefined && !c.on(n).some(x => /^(C|EC|CE)$/.test(prefix(x)) && (faradOf(x) ?? 0) >= 9e-8 && c.nets(x).some(c.gnd)) && c.on(n).some(x => x !== f && prefix(x) === 'L' && c.nets(x).length === 2) && c.on(n).some(x => x !== f && (/^(D|CR)$/.test(prefix(x)) && !ZENER_RE.test(c.text(x).toUpperCase()) || /^(Q|T|M)$/.test(prefix(x)) && role(x, n).some(y => SRC.test(y) || DRN.test(y)) && !c.nets(x).some(m => m !== n && (m === s || m === d)))))
     /** Ein Relais wird nicht mit PWM betrieben: Ein Filter vor dem Gate verzögert es nur */
     const relay = [s, d].some(n => n !== undefined && !c.gnd(n) && c.on(n).some(x => x !== f && (/^(K|RL|RLY|REL)$/.test(prefix(x)) || c.cls(x) === 'relay') && !isSolidState(x) && role(x, n).some(y => /^(A[12]|COIL[-_ ]?[12+-]?)$/.test(y))))
     const isChip = (x: Footprint) => /^(U|IC|A|MOD|N|PS|VR)$/.test(prefix(x)) || ['ic', 'mcu', 'module', 'ldo', 'switcher', 'psu'].includes(c.cls(x) ?? '')
+    // Anstiegsbegrenzung: Kondensator zwischen Drain und Gate eines P-Kanals, hinter dem nur die Versorgung von Bausteinen liegt. Die schaltet niemand mit PWM
+    const feed = (y: string) => SUPPLY.test(y) || /^V_?(IO|DDIO|CCIO|CC_?RF|BCKP)$/.test(y), ramp = (x: Footprint) => P && d !== undefined && c.nets(x).includes(g) && c.nets(x).includes(d), slope = P && d !== undefined && c.on(d).some(x => /^(C|EC|CE)$/.test(prefix(x)) && ramp(x)) && c.on(d).some(x => isChip(x) && role(x, d).some(feed)) && c.on(d).every(x => x === f || /^(C|EC|CE|R|TP|H|FID)$/.test(prefix(x)) || /^FB$/.test(prefix(x)) || isChip(x) && role(x, d).every(y => feed(y) || INPUT_PIN.test(y)))
     /** Eingänge zum Ausgang an diesem Netz: bei mehreren Kanälen nur die desselben Kanals */
     const inputs = (x: Footprint, n: number) => { const l = c.nets(x), ch = role(x, n).map(y => /^V?O(?:UT)?([A-D1-4])$|^([1-4])OUT$/.exec(y)).find(Boolean), k = ch?.[1] ?? ch?.[2], own = k ? l.filter(m => role(x, m).some(y => y.includes('IN') && y.includes(k))) : []; return own.length ? own : l }
     /** Misst dieser Baustein die Lastseite, auch über einen Messverstärker davor? */
@@ -65,11 +67,11 @@ export function gateUse(c: GateCtx, f: Footprint): GateUse {
     const slow = (w: Path) => !relay && w.caps.reduce((q, x) => q + (w.r - x.r) * x.c, 0) > SLOW
     const level = (n: number) => { const v = c.gnd(n) ? 0 : c.volts(n); if (v === undefined) return false; out.top = Math.max(out.top, v); out.low = Math.min(out.low, v); return true }
     /** behind: Weg führt über einen weiteren Transistor. Was dort steht, regelt nur, wenn es die Last misst; sonst schaltet es womöglich nur ab */
-    const walk = (n: number, from: Footprint, depth: number, behind = false, way: Path = { r: 0, caps: bjt ? [] : [{ r: 0, c: CISS }] }) => {
+    const walk = (n: number, from: Footprint, depth: number, behind = false, way: Path = { r: 0, caps: bjt || slope ? [] : [{ r: 0, c: CISS }] }) => {
       if (seen.has(n) || depth > 7) return
       if (n !== g && linked(n, 0, new Set([...seen, g]), behind ? load : load.filter(m => m !== s))) out.doubt ??= `von der Lastseite führt ein Weg zurück auf ${c.name(n) || 'die Ansteuerung'}`
       seen.add(n); if (level(n)) return
-      const here = c.on(n).filter(x => x !== f && /^(C|EC|CE)$/.test(prefix(x))).reduce((q, x) => q + (faradOf(x) ?? 1e-7), 0), on: Path = here ? { r: way.r, caps: [...way.caps, { r: way.r, c: here }] } : way
+      const here = c.on(n).filter(x => x !== f && /^(C|EC|CE)$/.test(prefix(x)) && !(slope && ramp(x))).reduce((q, x) => q + (faradOf(x) ?? 1e-7), 0), on: Path = here ? { r: way.r, caps: [...way.caps, { r: way.r, c: here }] } : way
       /** Beleg gefunden: Er gilt nur, wenn das Signal ungebremst ankommt */
       const proof = (ref: string) => { if (slow(on)) out.doubt ??= `Widerstand und Kondensator zwischen ${ref} und Gate glätten ein PWM-Signal zu einer Gleichspannung`; else out.switched ??= ref }
       // Widerstand oder Diode zurück zum eigenen Source- oder Emitteranschluss: sperrt nur, sagt nichts über die Ansteuerung

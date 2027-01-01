@@ -112,7 +112,9 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
     if (s.bucks.some(x => x.top === n)) return `den Wandler an ${name(n)}`
     const r = s.regs.find(x => x.inp === n || x.inp2 === n) ?? s.chargers.find(x => x.inp === n) ?? s.opaque.find(x => x.nets.includes(n) && !x.outs?.includes(n)); if (r) return `${r.f.ref} (${s.typ(r.f)})`
     const lo = s.lows.find(l => l.net !== n && s.plugs(l.net).some(f => c.nets(f).includes(n))), only = s.at(n).filter(f => !s.isPlug(f)); if (lo && !(only.length && only.every(f => /^R/.test(prefix(f)) && (ohmOf(f) ?? 0) >= 47))) return `die von ${lo.f[0].ref} geschaltete Last`
-    const u = s.at(n).find(f => (c.isIC(f) || c.pk(f).kind === 'module') && !isEsdArray(f) && !PROTECT.test(s.text(f)) && s.role(f, n).some(s.supply)); return u && `${u.ref} (${s.typ(u)})`
+    // Messpin: Steuert der Baustein den Transistor, der dieses Netz speist, liest er hier nur die Spannung ab. Am Akku kann er dort auch wirklich speisen
+    const senses = (f: Footprint) => !s.plugs(n).some(x => cell0(x) || /AKKU|BATT|LI-?(ION|PO)|LIFEPO|BLEI/i.test(`${x.value} ${x.descr ?? ''}`)) && !/(^|[_+])V?_?(BAT|BATT|AKKU|CELL)(?![A-Z])/i.test(name(n)) && role(f, n).every(x => /^V?(BAT|OUT|SENSE)\w*$/.test(x)) && s.at(n).some(q => /^(Q|T)$/.test(prefix(q)) && role(q, n).some(x => !/^(G|GATE|B|BASE)\d?$/.test(x)) && c.nets(q).some(g => g !== n && role(q, g).some(x => /^(G|GATE|B|BASE)\d?$/.test(x)) && c.nets(f).includes(g)))
+    const u = s.at(n).find(f => (c.isIC(f) || c.pk(f).kind === 'module') && !senses(f) && !isEsdArray(f) && !PROTECT.test(s.text(f)) && s.role(f, n).some(s.supply)); return u && `${u.ref} (${s.typ(u)})`
   }
   /** Rang einer möglichen Einspeisung: Was hängt dahinter, und wie viele Transistoren liegen dazwischen? Endstufe und Übertrager vor Reglern vor Bausteinen */
   const rank = (n: number) => {
