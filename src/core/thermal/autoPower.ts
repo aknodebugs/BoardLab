@@ -485,20 +485,21 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       if (g) res = { ...res, how: 'grob', ...(g.vague ? { vague: g.quiet ? 'klein' as const : 'offen' as const } : {}), ...(g.usual ? { usual: true as const } : {}), w: g.w, note: `grob geschätzt: ${g.note}`, basis: { ...g.basis, inputs: [...(res.basis?.inputs ?? []).filter(i => i.trust === 'fehlt' && i.ask).map(i => { const { ask, ...o } = i; return { ...o, ...(g.quiet ? {} : { ask }), trust: 'geschaetzt' as const, value: `höchstens ${fmtW(g.hi)}` } }), ...(g.basis.inputs ?? [])] } }
     }
     // Ein typischer Wert der Bauteildaten sagt nicht, was höchstens entsteht, auch nicht verdoppelt. Kennt die Schaltung eine Obergrenze, gilt sie; sonst bleibt die Frage
-    if (res.how === 'typisch' && res.w && res.basis?.hi === undefined) { const g = grob(f, r, cls, res); res = g && !g.open && !g.usual ? { ...res, basis: { ...res.basis!, lo: 0, hi: Math.max(g.hi, res.w) } } : { ...res, usual: true } }
+    // 0 W „typisch“ (Freilaufdiode ohne PWM) bei unbekanntem Strom ist ebenfalls keine Grenze: Die Leistung bleibt ungeprüft
+    if (res.how === 'typisch' && res.w !== undefined && res.basis?.hi === undefined) { const g = grob(f, r, cls, res); res = g && !g.open && !g.usual && g.hi > 0 ? { ...res, basis: { ...res.basis!, lo: 0, hi: Math.max(g.hi, res.w) } } : { ...res, usual: true, ...(res.w ? {} : { vague: 'offen' as const }) } }
     let held0: { asked: Est; hi: number; rise: number } | undefined
     // Was die Temperatur kaum ändert, ist keine Frage wert
     if (res.how !== 'offen' && res.w !== undefined) {
-      const lo = res.basis?.lo ?? (res.how === 'typisch' ? res.w / 2 : res.w), hi = res.basis?.hi ?? (res.how === 'typisch' ? res.w * 2 : res.w), k = Math.max(hi - res.w, res.w - lo, 0) * perWatt(r), pwm = res.basis?.inputs?.some(i => i.ask && /^Schalt/.test(i.name)) ? pwmGuess(f, res) * perWatt(r) : 0
-      res = { ...res, effectK: Math.max(k, pwm) }
+      const lo = res.basis?.lo ?? (res.how === 'typisch' ? res.w / 2 : res.w), hi = res.basis?.hi ?? (res.how === 'typisch' ? res.w * 2 : res.w), k = Math.max(hi - res.w, res.w - lo, 0) * perWatt(r), pwmW = res.basis?.inputs?.some(i => i.ask && /^Schalt/.test(i.name)) ? pwmGuess(f, res) : 0, known = pwmW !== undefined, pwm = (pwmW ?? 0) * perWatt(r)
+      res = { ...res, ...(hi > 0 || res.basis?.hi !== undefined || res.how !== 'typisch' ? { effectK: Math.max(k, pwm) } : {}) }
       const near = Math.max(hi - res.w!, res.w! - lo) < SMALL_W && !pwm
       // Eine übliche Leistung ist keine Obergrenze, wenn ein Ausgang an eine unbekannte Last führt; die Nennleistung schließt nur bei kleinen Bauformen die Frage
-      const free = res.vague === 'offen' || !!res.usual || res.how === 'typisch' && ['ic', 'module', 'psu'].includes(cls) && !!limits.openOut(f)
+      const ends = res.basis?.hi !== undefined || !res.basis?.inputs?.some(i => i.ask), free = !ends || !known || res.vague === 'offen' || !!res.usual || res.how === 'typisch' && ['ic', 'module', 'psu'].includes(cls) && !!limits.openOut(f)
       const calm = !free && !pwm && !res.vague && cls !== 'coil' ? harmless(r, hi, res.w!) : false
-      if (!free && (hi < SMALL || res.effectK! < ASK_K || near) || calm) {
+      if (!free && (hi < SMALL || (res.effectK ?? Infinity) < ASK_K || near) || calm) {
         const asked = res.basis?.inputs?.some(i => i.ask), rise = bareRise(board, f, pk, Number.isFinite(r.rb) ? r.rb : 0, r.uRb), worst = r.path === 'air' ? res.effectK! : Math.max(hi - res.w!, res.w! - lo, 0) * rise + pwm / perWatt(r) * rise
         if (asked && worst >= ASK_K) held0 = { asked: res, hi: hi + pwm / perWatt(r), rise: r.path === 'air' ? perWatt(r) : rise }
-        const skip = `höchstens ${fmtW(hi)}, eine genauere Angabe ändert die Temperatur um höchstens ${de(worst, worst < 10 ? 1 : 0)} K`
+        const skip = `${hi < 0.0005 ? 'unter 1 mW' : `höchstens ${fmtW(hi)}`}, eine genauere Angabe ändert die Temperatur um höchstens ${de(worst, worst < 10 ? 1 : 0)} K`
         res = { ...res, ...(asked ? { skip } : {}), basis: res.basis && { ...res.basis, inputs: res.basis.inputs?.map(({ ask: _ask, ...i }) => i), ...(asked ? { limits: [...(res.basis.limits ?? []), `Nicht gefragt: ${skip}.`] } : {}) } }
       }
     }
@@ -536,8 +537,8 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   function harmless(r: ResolvedPart, hi: number, w: number): boolean {
     return hi - w <= 0.5 && ambient + hi * Math.max(r.rthJA ?? 0, r.data?.rthJA ?? 0, perWatt(r), 60) <= Math.min(r.tMax, 125) - 40
   }
-  /** Schaltverlust, der bei PWM dazukäme: ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
-  function pwmGuess(f: Footprint, res: Est): number { return 0.5 * Math.min(uBoard, part(f)?.data?.vdsMax ?? uBoard) * (res.current ?? 0) * 100e-9 * 100e3 }
+  /** Schaltverlust, der bei PWM dazukäme (undefined = Strom oder Spannung nicht bekannt, also auch keine Grenze): ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
+  function pwmGuess(f: Footprint, res: Est): number | undefined { return res.current === undefined || !uBoard ? undefined : 0.5 * Math.min(uBoard, part(f)?.data?.vdsMax ?? uBoard) * res.current * 100e-9 * 100e3 }
   /**
    * Eine Schätzung schließt eine Frage nur, wenn ihre Obergrenze belegt ist: aus der Schaltung (rough.ts, ohne open) oder aus der Nennleistung eines
    * kleinen Bauteils, dessen Bauform bekannt ist. Der Nennwert sagt nur, was das Bauteil aushält, nicht dass es passt: Darauf stützt sich kein Urteil (vague).

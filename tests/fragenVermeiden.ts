@@ -5,6 +5,9 @@ import type { Board } from '../src/core/model'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { resolvePart } from '../src/core/parts/resolve'
 import { autoPowers, unproven, type AutoPower } from '../src/core/thermal/autoPower'
+import { readFileSync } from 'node:fs'
+import { importBoard } from '../src/core/importBoard'
+import { muster } from './golden/boards'
 import { stressTest } from '../src/core/quality/stress'
 import { isoModule, isSenseTrafo, isTrafo, ntcOhm, rfHenry } from '../src/core/thermal/decode'
 import { lossOf } from '../src/core/thermal/partPower'
@@ -72,6 +75,19 @@ console.log('Nicht gefragt, mit Grund')
   ok(r.skips.every(q => q.refs.every(x => r.by(x).how !== 'offen' && !r.by(x).vague && (r.by(x).basis!.limits ?? []).some(l => /^Nicht gefragt/.test(l)))), 'nur Bauteile mit belegter Obergrenze, der Grund steht auch an der Rechnung')
   const hot = run([K('1:+24V 2:GND'), ['U1', 'L7805CV', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/IN:+24V 2/GND:GND 3/OUT:+5V'], K('1:+5V 2:GND', 'J2')], { '+24V': 24, '+5V': 5 })
   ok([...hot.asks.flatMap(q => q.refs)].includes('U1') && !hot.skips.some(q => q.refs.includes('U1')), `was heiß werden kann, wird weiter gefragt: ${about(hot, 'U1')}`)
+}
+console.log('Ohne bekannten Strom gibt es keine Obergrenze')
+{
+  // Freilaufdiode an einer Last, deren Strom niemand kennt: 0 W gelten nur ohne PWM, die Frage danach bleibt
+  const SOT23 = 'Package_TO_SOT_SMD:SOT-23', SMA = 'Diode_SMD:D_SMA', fly = (load: P, amps: Record<string, number> = {}): P[] => [K('1:+12V 2:GND'), ['Q1', 'AO3400A', SOT23, '1/G:EIN 2/S:GND 3/D:LAST'], ['D1', 'SS34', SMA, '1/K:+12V 2/A:LAST'], load, K('1:EIN 2:GND', 'J3')], M = K('1:+12V 2:LAST', 'J2')
+  const free = run(fly(M), { '+12V': 12 }), pwm = (r: ReturnType<typeof run>, user: Record<string, number> = {}) => partQuestions(r.b.footprints, autoPowers({ board: r.b, pkgs: new Map(r.b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(r.b), user }), user).some(q => !isNotAsked(q) && q.refs.includes('D1') && /PWM/.test(q.input.ask ?? ''))
+  ok(pwm(free) && !free.by('D1').skip && unproven(free.by('D1')), `Laststrom unbekannt: nach der PWM gefragt, keine Entwarnung (${says(free.by('D1'))}; ${free.by('D1').skip ?? 'kein Grund'})`); ok(pwm(free, { Q1: 0.5 }), 'auch wenn am Transistor nur Watt eingetragen sind')
+  ok(!stressTest(free.b).probes.some(p => p.state === 'hält' && /Temperatur/.test(p.title)) && stressTest(free.b).probes.some(p => /Temperatur/.test(p.title) && p.refs?.includes('D1') && p.state === 'nicht geprüft'), 'die Belastungsprobe nennt die Diode als nicht geprüft')
+  const big = run(fly(M), { '+12V': 12 }, { LAST: 3 }); ok(pwm(big) && big.by('D1').basis!.hi! > 1, `3 A bekannt: gefragt, bis ${big.by('D1').basis!.hi} W`); const small = run(fly(M), { '+12V': 12 }, { LAST: 0.02 }); ok(!pwm(small) && !!small.by('D1').skip && small.by('D1').basis!.hi! > 0, `20 mA bekannt: entfällt mit Obergrenze (${small.by('D1').skip})`)
+  // Überall: Wer nicht fragt, nennt eine Obergrenze über 0 W, oder das Bauteil sperrt nachweislich
+  const files = ['demo.kicad_pcb'].map(f => importBoard(f, new Uint8Array(readFileSync(new URL(`../resources/${f}`, import.meta.url))))), bad: string[] = []; let n = 0
+  for (const b of [...files, ...['motor', 'buck', 'lagen4', 'pixel'].map(x => muster(x).board), free.b, big.b, small.b]) for (const a of autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(b) })) if (a.skip) { n++; if (!(a.basis?.hi! > 0) || /höchstens 0 [mµ]?W/.test(a.skip)) bad.push(`${b.name} ${a.ref}: ${a.skip}`) }
+  ok(n > 5 && !bad.length, `${n} nicht gefragte Bauteile: jedes mit einer Obergrenze über 0 W ${bad.join('; ')}`)
 }
 console.log('Im Zweifel fragen')
 {
