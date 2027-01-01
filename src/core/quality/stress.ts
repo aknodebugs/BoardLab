@@ -298,7 +298,9 @@ function run(raw: Board, o: StressOptions): StressResult {
 
   // ---------- Temperatur ----------
   if (o.thermal !== false) guard('Alles gleichzeitig an', 'Temperatur der Bauteile', () => {
-    const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), cur = new Map<number, { current: number; from?: 'net' | 'class' }>(netCurrents(board)); for (const [n, q] of need) if (!cur.has(n)) cur.set(n, { current: q.a, from: 'net' })
+    const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), cur = new Map<number, { current: number; from?: 'net' | 'class'; least?: true }>(netCurrents(board))
+    // Die Summe der bekannten Verbraucher ist nur ein Mindeststrom, solange einer fehlt (offene Klemme): Daraus folgt nie eine Entwarnung
+    for (const [n, q] of need) if (!cur.has(n)) cur.set(n, { current: q.a, from: 'net', ...(q.sure ? {} : { least: true as const }) })
     const auto = autoPowers({ board, pkgs, lib: o.lib, volts: c.volts, currents: cur, ambient: amb, loss: lossOf(board) }), eff = effectivePowers(auto, {}), res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!, o.lib)])), pp = partPowers(eff, {}, auto, res)
     // Jedes Teil ohne bekannte Verlustleistung zählt: Solange eines fehlt, gibt es keine Entwarnung für die ganze Platine. Ausgenommen sind kleine Bauformen
     // (höchstens 0,5 W, autoPower.ts) von Widerständen, Spulen und Anzeigen
