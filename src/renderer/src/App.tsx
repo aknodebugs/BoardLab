@@ -1012,12 +1012,12 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setFlowSeen(old => addFresh(old, measuredOf(board, r.coupled, Object.keys(powers)))); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(old => addFresh(old, measuredOf(board, r.coupled, Object.keys(powers)), board)); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setFlowSeen(old => addFresh(old, measuredOf(board, { results, temps: [], converged: true }))); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(old => addFresh(old, measuredOf(board, { results, temps: [], converged: true }), board)); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
@@ -1761,8 +1761,8 @@ export function App() {
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
-  const onJudged = useCallback((ran: SimRun) => setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran })), [])
-  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen) } : board, [board, flowSeen])
+  const onJudged = useCallback((ran: SimRun) => { if (board) setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran }, board)) }, [board])
+  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen, board) } : board, [board, flowSeen])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
