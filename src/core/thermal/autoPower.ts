@@ -30,6 +30,7 @@ import { catalogLimits, catalogNote } from '../parts/catalog'
 import { roughModel } from './rough'
 import { isoModule, isSenseTrafo, isTrafo, ntcOhm, trafoVA } from './decode'
 import { seedOrigin, type PartData } from '../parts/db'
+import { plugInput } from '../current/plugs'
 import { gateSay, gateUse, mayRegulate, type GateUse } from '../current/gateUse'
 import { channelByName } from '../review/voltages'
 import { isPin, withProps } from '../model'
@@ -635,7 +636,9 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const why = gateSay(use), uIn: Input = { name: `Spannung an ${f.ref}`, value: u === undefined ? '' : `${de(u)} V`, trust: 'gerechnet', source: known?.how ?? 'aus den Spannungen beider Anschlüsse', ref: f.ref }
     if (u !== undefined && s) { const i = s.i * s.share, w = u * i; return { w, how: 'berechnet', note: `U · I: ${de(u)} V am Transistor mal ${fmtA(i)} (${given(s.net)}). ${why}`, amp: { kind: 'vi', v: u, what: `${de(u)} V am Transistor` }, current: i, currentNet: s.net, basis: { method: 'Spannung am Transistor mal Strom', lo: s.forced ? 0.85 * w : 0, hi: 1.15 * w, inputs: [uIn, inI(s, !s.forced)], limits: ['Schwankt die Spannung an der Last, schwankt der Verlust mit. Beim Anlauf und bei Kurzschluss ist er größer.'] } } }
     // Gefragt wird nach dem Netz zwischen Transistor und Last: nicht nach einer bekannten Schiene
-    const ask = live.find(n => vOf(n) === undefined && !low(n)) ?? live.find(n => volts.get(n)?.how !== 'Netzname'), top = s && !s.least ? (span ?? Math.max(uBoard, 0)) * s.i * s.share : undefined; if (s && (s.forced || vOf(s.net) === undefined) && (top ?? 0) > 0.5) strong.add(f.ref)
+    const ask = live.find(n => vOf(n) === undefined && !low(n)) ?? live.find(n => volts.get(n)?.how !== 'Netzname'), // Senke: Liegt der Transistor zwischen einer Klemme und Masse, kommt die Spannung von außen und kann höher sein als jede auf der Platine
+      outer = live.filter(n => vOf(n) === undefined && !low(n)), sink = span === undefined && path.every(n => low(n) || outer.includes(n)) ? outer.filter(n => dcOn(n, f).some(g => /^(J|P|X|CN|CON|TB|KL)$/.test(prefix(g)) && !netsOf(g).some(m => m !== n && !isGnd(m) && vOf(m) !== undefined))) : [],
+      uTop = span ?? (sink.length ? plugInput(board, sink[0])?.volts : Math.max(uBoard, 0)), top = s && !s.least && uTop !== undefined ? uTop * s.i * s.share : undefined; if (s && (s.forced || vOf(s.net) === undefined) && (top ?? 0) > 0.5) strong.add(f.ref)
     const q = u !== undefined ? `Welcher Strom fließt im Betrieb durch ${me}?` : `Welche Spannung bleibt im Betrieb an ${me}, und welche Leistung ist das? Spannung am Transistor (Versorgung minus Last) mal Strom, in Watt. Schaltet er nur ganz ein und aus, reicht der Einschaltanteil.`
     return { how: 'offen', note: `${why}${top ? `, höchstens ${fmtW(top)}` : ''}`, ...(u === undefined && ask !== undefined ? { nets: [board.nets[ask]] } : {}), basis: { method: 'nicht berechenbar, Angaben fehlen', ...(top ? { lo: 0, hi: top } : {}), inputs: [{ name: `Leistung ${f.ref}`, value: '', trust: 'fehlt', ref: f.ref, ask: q }, ...(u !== undefined ? [uIn] : []), ...(s ? [inI(s, true)] : [])] } }
   }

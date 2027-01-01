@@ -454,7 +454,11 @@ function build(raw: Board): PowerTree {
         if (/^(K|RL|RE|BZ)$/.test(p)) { const r = W.pinNames(f, n), coil = p === 'BZ' || W.coilNets(f).includes(n); if (!coil) continue
           const own = partW(f), k = p === 'BZ' ? undefined : coilOf(s.text(f)), any = p === 'BZ' ? { typ: 0.15, max: 0.6 } : COIL_ANY, w = own ?? (k ? pick([k.w, 0.9 * k.w, 1.1 * k.w]) : pick([any.typ, 0.1, any.max])), i = w / V0
           add(d, i, node('verbraucher', `${f.ref} (${s.typ(f)})`, [f.ref], n, i, w, own !== undefined ? 'Leistung eingetragen' : k ? `Spule ${wattSay(k.w)}, ${k.src}` : `${p === 'BZ' ? 'Summer' : 'Relaisspule'}: ${wattSay(any.typ)} angesetzt, übliche Größe; Typ nicht bekannt, bis ${wattSay(any.max)} möglich`, own !== undefined ? 'eingabe' : 'richtwert', own === undefined && !k ? { least: true } : {}), w); if (own === undefined && !k) { d.unk += (any.max - any.typ) / V0; ask(`#${f.ref}`, `Welche Leistung nimmt ${p === 'BZ' ? 'der Summer' : 'die Spule von'} ${f.ref} (${s.typ(f)}) auf?`, 'Nennleistung der Spule laut Datenblatt, bei Printrelais 0,1 bis 1 W', true) }
-          if (p === 'BZ' || (r.some(Boolean) ? r.every(x => /^(A[12]|COIL\w*|[+-]|SPULE\w*)?$/.test(x)) : W.coilOnly(f, n))) mark(f); take2(i, f); continue }
+          if (p === 'BZ' || (r.some(Boolean) ? r.every(x => /^(A[12]|COIL\w*|[+-]|SPULE\w*)?$/.test(x)) : W.coilOnly(f, n))) mark(f); take2(i, f)
+          // Der Spulenstrom fließt über den Schalter oder den Treiber nach Masse zurück
+          const m = (p === 'BZ' ? c.far(f, n) : W.coilNets(f)).find(x => x !== n), sw = s.lows.find(l => l.net === m), chipAt = m === undefined || sw || c.gnd(m) ? undefined : at(m).find(x => x !== f && c.isIC(x) && c.nets(x).some(c.gnd))
+          if (sw) { single(sw.net, i, [f.ref], sw.f.map(x => x.ref), own === undefined && !k ? [`${f.ref} (${s.typ(f)}): Strom der Spule nur angesetzt`] : []); ret(sw.ret, sw.f.map(x => x.ref), i) } else if (m !== undefined && c.gnd(m)) ret(m, [f.ref], i); else if (chipAt) ret(c.nets(chipAt).find(c.gnd), [chipAt.ref], i)
+          continue }
         const module = c.pk(f).kind === 'module' || c.data(f)?.cls === 'module'
         if (!c.isIC(f) && !module && !/^(A|MOD|N|IC|PS)$/.test(p) || partW(f) !== undefined || s.lug(f)) continue
         const sure = !!icDraw(s.text(f), catalogNote(f)?.category)?.sure
@@ -513,6 +517,13 @@ function build(raw: Board): PowerTree {
     }
 
     const start = src.nets[0], d = rail(start, v0, src.refs)
+    // Gegenprobe an geschalteten Lastleitungen: Vollständig ist ihr Strom nur, wenn jedes Teil daran gezählt ist. Was noch hineinfließen kann, macht ihn zum Mindestwert
+    for (const l of s.lows) {
+      const f = flows.get(l.net); if (!f || !f.complete || seen.has(l.net)) continue
+      const ins = new Set([...f.ins, ...f.outs].map(x => x.ref)), rest = at(l.net).filter(x => !ins.has(x.ref) && !l.f.includes(x) && !s.isPlug(x)).map(x => ({ x, w: W.way(x, l.net, -Math.abs(v0), plugLoad(Math.abs(v0)), partW) })), lost = rest.find(y => y.w.bad.size), more = rest.reduce((k, y) => k + y.w.max + [...y.w.rated.values()].reduce((q, a) => q + a, 0), 0)
+      if (!lost && more <= Math.max(0.1 * f.amps, 1e-4)) continue
+      f.complete = false; f.more = (f.more ?? 0) + more; f.why.push(lost ? `${lost.x.ref} (${s.typ(lost.x)}) an ${name(l.net)}: Strom dieses Zweigs nicht gezählt` : `an ${name(l.net)} fließt weiterer Strom, höchstens ${ampSay(more)}`)
+    }
     // ---------- Rückweg: vom Verbraucher über Masse, Messwiderstand und Verpolschutz zurück zur Klemme
     const home0 = [...new Set(src.refs.flatMap(r => c.nets(c.parts.find(f => f.ref === r)!)).concat(rows.filter(r => r.role === 'masse').flatMap(r => r.nets)))].filter(c.gnd), g0 = home0.find(g => s.plugs(g).some(f => src.refs.includes(f.ref))) ?? grounded()
     function grounded(): number | undefined { const l = home0.map(g => ({ g, k: s.plugs(g).reduce((k, f) => k + f.pads.filter(p => p.net === g).length, 0) })); const linked = l.filter(x => l.some(y => y !== x && gLinks(x.g).some(z => z.to === y.g))); return (linked.length ? linked : l).sort((a, b) => Number(b.g !== mainRet()) - Number(a.g !== mainRet()) || b.k - a.k)[0]?.g }
