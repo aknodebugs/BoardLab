@@ -31,6 +31,7 @@ Du trägst nur noch ein, was an den Steckern anliegt, und BoardLab leitet daraus
 - **Transistoren im Linearbetrieb:** Der Verlust war viel zu klein. Jetzt gilt Spannung mal Strom, oder er bleibt offen. Als Schalter zählt ein Transistor nur noch mit Beleg.
 - **Drehstrombrücken mit Messwiderstand je Zweig:** Die unteren Transistoren zeigten nur den halben Verlust.
 - **Akkuladung** zählt als Last.
+- **Abbruch in EasyEDA:** Der Hinweis auf einen abgebrochenen Schritt ging verloren, wenn der Schritt im selben Moment fertig wurde.
 - **Aufgesetzte Stromschiene:** Überbrückt sie nur einen Teil der Engstelle, entschuldigt sie die zu hohe Stromdichte nicht mehr.
 
 ### Gut zu wissen
