@@ -759,6 +759,7 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 .asetup button.wide { margin: 6px 0 4px; }
 .asetup .link, .asetup a { font-size: 12px; padding: 0; text-align: left; text-decoration: none; }
 .asetup .link:hover, .asetup a:hover { text-decoration: underline; }
+.amate { flex: none; padding: 0 12px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .alinks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
 .asetup .alinks button.link { color: var(--dim); margin: 0; }
 .asetup .alinks button.link:hover { color: var(--text); }

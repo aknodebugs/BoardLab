@@ -2,7 +2,7 @@
 // Eintrag in Claude Code, Freigaben des Assistenten, Anhalten während des Starts. Nur mit erfundenen Ordnern.
 //   npx tsx tests/hardening.ts
 import dns from 'node:dns'
-import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

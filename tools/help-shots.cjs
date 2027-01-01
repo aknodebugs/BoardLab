@@ -220,7 +220,7 @@ const SHOTS = {
     await loadDemo(); await tab('Layout'); await sleep(1500);
     let d = await fold('Strom je');
     const s = d.querySelector('select'), opt = [...s.options].find(o => /^(VM|VIN|\\+12V|\\+24V|VBUS|\\+5V)$/i.test(o.textContent)) ?? s.options[1];
-    setVal(s, opt.value); await sleep(200); setVal(d.querySelector('input[type=number]'), '4'); await sleep(200);
+    setVal(s, opt.value); await sleep(200); { const a = d.querySelector('input:not([type=checkbox])'); a.focus(); setVal(a, '4'); await sleep(100); a.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) } await sleep(200);
     await click('A setzen', '.le-side details', 1500);
     d = await fold('Strom je');
     return { 1: box([d.querySelector('.row')]), 2: q('.le-side .list.loads'), 3: q('.layoutstage canvas'), 4: box([btn('verbreitern', '.le-side details')]) }`,
@@ -301,19 +301,19 @@ const SHOTS = {
     const go = all('.layoutview aside button').find(b => shown(b) && /^Alle \\d+ Netze verlegen/.test(b.textContent.trim()));
     if (!go) throw new Error('Knopf „Alle … Netze verlegen“ fehlt');
     go.scrollIntoView({ block: 'center' }); await sleep(300);
-    const nets = window.__boardlab.board.nets, OW = window.Worker, osi = window.setInterval, ticks = [];
+    const OW = window.Worker, osi = window.setInterval, ticks = [];
     let held = false, ended = false;
     window.setInterval = (fn, ms, ...a) => { const id = osi(fn, ms, ...a); if (ms === 500) ticks.push(id); return id };
-    window.Worker = class extends OW {
+    window.Worker = class extends OW { constructor(u, o) { super(u, o); this.own = /routeWorker/.test(String(u)) }
       get onmessage() { return super.onmessage }
-      set onmessage(h) { super.onmessage = h && (e => { if (held) return; h(e); const d = e.data ?? {};
+      set onmessage(h) { super.onmessage = h && !this.own ? h : h && (e => { if (held) return; h(e); const d = e.data ?? {};
         if (d.type === 'done' || d.type === 'error') ended = true;
-        if (d.type === 'progress' && d.p?.pass >= 2 && d.p.open >= 0 && nets.includes(d.p.step)) { held = true; ticks.forEach(clearInterval) } }) }
+        if (d.type === 'progress' && /^Wege verhandeln, Runde [3-9]/.test(d.p?.step ?? '')) { held = true; ticks.forEach(clearInterval) } }) }
     };
     go.click();
-    for (let i = 0; i < 300 && !held && !ended; i++) await sleep(50);
+    for (let i = 0; i < 1800 && !held && !ended; i++) await sleep(50);
     window.Worker = OW; window.setInterval = osi;
-    if (!held) throw new Error('Der Lauf war zu Ende, bevor ein zweiter Durchgang lief');
+    if (!held) throw new Error('Der Lauf war zu Ende, bevor ein Zwischenstand zu sehen war');
     // die Seite steht jetzt still: zwei Bilder abwarten, damit die Aufnahme den angehaltenen Stand zeigt und keinen älteren
     await sleep(1200); for (let i = 0; i < 2; i++) await Promise.race([new Promise(r => requestAnimationFrame(r)), sleep(300)]); await sleep(300);
     const d = document.querySelector('.routejob .dlg'), b = t => all('button', d).find(x => x.textContent.trim().startsWith(t));
@@ -419,7 +419,9 @@ app.whenReady().then(async () => {
         return (i.getSize().width !== W ? i.resize({ width: W, height: h, quality: 'best' }) : i).toJPEG(q) }   // Bildschirmskalierung herausrechnen
       const url = URL + (FILES[name] ? '?file=' + encodeURIComponent('/daten/' + FILES[name]) : '')
       try {
-        await win.loadURL(url); await wait(1500)
+        await win.loadURL(url)
+        // der einmalige Hinweis zu den Datenblättern läge sonst über fast jedem Bild
+        await win.webContents.insertCSS('.sheetask { display: none !important }'); await wait(1500)
         const marks = await js(body), lost = Object.keys(marks).filter(k => !marks[k])
         const jpg = await grab(88)
         await win.webContents.executeJavaScript(DRAW(marks))

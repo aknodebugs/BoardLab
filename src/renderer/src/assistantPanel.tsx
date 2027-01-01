@@ -43,7 +43,7 @@ function CorrectBox({ question, answer, onDone }: { question: string; answer: st
     try {
       const r = await chatApi!.wissenCorrect(question, answer, t.trim())
       if (!r.ok) { setErr(r.error ?? 'Ging nicht.'); return }
-      onDone(true, 'Gemerkt – gilt ab jetzt bei ähnlichen Fragen, wenn Claude hier antwortet.'); setOpen(false); setT('')
+      onDone(true, 'Gemerkt – gilt ab jetzt bei ähnlichen Fragen, wenn der Assistent hier antwortet.'); setOpen(false); setT('')
     } catch (e) { setErr(errText(e)) }
   })
   return <div className="aask">
@@ -271,7 +271,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         <i style={{ width: `${Math.round(entwurfRun.phases.filter(p => p.state === 'fertig').length / entwurfRun.phases.length * 100)}%` }} />
       </button>}
       {card}
-      {ready && mate && <div className="hint amate" role="status"><b>{mate.name}</b> ist verbunden{mate.work ? ` und arbeitet: ${doingOf(mate.work)}` : '.'} {others}</div>}
+      {ready && mate && <div className="hint amate" role="status" title={`${mate.name} ist verbunden${mate.work ? ` und arbeitet: ${doingOf(mate.work)}` : ''}. ${others}`}><b>{mate.name}</b>{mate.work ? `: ${doingOf(mate.work)}` : ' ist verbunden'}</div>}
       <div className="amsgs" ref={list}>
         {ready && !msgs.length && <div className="aideas">
           {chatApi?.entwurfStart && <button className="aentwurf" onClick={() => setEntwurfOpen(true)}><b>Neue Platine entwerfen …</b><span>vom Wunsch bis zu den Fertigungsdaten, mit Rückfragen und Selbstbewertung</span></button>}

@@ -1,7 +1,7 @@
 // Assistent in der App: verbindet das Chatfenster mit Claude Code (Abo des Nutzers, kein API-Schlüssel)
 // und Claude Code über die Live-Brücke mit dem offenen Projekt.
 import { app, ipcMain, shell, type BrowserWindow } from 'electron'
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { isInside } from '../net/incoming'
 import { authStatus, findClaude, runChat, type ChatEvent } from '../assistant/claude'

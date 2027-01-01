@@ -12,7 +12,7 @@ import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
 import { recall, remember } from './store'
-import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
+import { STAGE_NAMES, stageNow, stepFor } from './claudeViewRules'
 import './claudeView.css'
 
 export interface ClaudeView { /** Kennung des offenen Projekts, für Hinweise dazu */ doc: () => string; list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; /** etwas anderes ist offen, bevor der erste Stand kam */ opened: () => void; hide: (id: number) => void; /** Claude bittet um Mitarbeit */ ask: LiveMeta | null; /** Claude arbeitet am offenen Projekt mit */ mate: LiveMeta | null; /** die gezeigte Sitzung arbeitet ab jetzt hier mit: ohne Meldung aufhören zu folgen */ joined: () => void }

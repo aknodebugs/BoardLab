@@ -64,7 +64,7 @@ export function WissenDialog({ onClose }: { onClose: () => void }) {
   return <Modal onClose={onClose}>
     <div className="dlg wide wissendlg" data-help="assistant-wissen" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
       <h2>Wissen des Assistenten</h2>
-      <div className="hint">Antwortet Claude hier im Chat, schlägt es bei Fachfragen in dieser Wissensbasis nach: geprüftes Grundwissen zu Bauteilen, Schaltungen, Layout und Fertigung, die BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen. Sie liegt in deinem Benutzerordner – <b>Updates ersetzen nur das Grundwissen, alles Eigene bleibt.</b></div>
+      <div className="hint">Antwortet der Assistent hier im Chat, schlägt er bei Fachfragen in dieser Wissensbasis nach: geprüftes Grundwissen zu Bauteilen, Schaltungen, Layout und Fertigung, die BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen. Sie liegt in deinem Benutzerordner – <b>Updates ersetzen nur das Grundwissen, alles Eigene bleibt.</b></div>
 
       {s && <div className="wfacts">
         <div><b>{s.grund.docs}</b><span>Themen Grundwissen</span></div>

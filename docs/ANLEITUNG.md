@@ -273,7 +273,7 @@ Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und andere
 
 *Du beschreibst in eigenen Worten, was die Platine können soll. Der Assistent fragt nach, plant, baut Schaltplan und Platine, verlegt, bewertet sich selbst, verbessert in Runden und legt am Ende geprüfte Fertigungsdaten mit Bericht ab.*
 
-Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Ist Claude Code mit deinem Abo angemeldet, liest Claude den Auftrag. Ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
+Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Ist Claude Code mit deinem Abo angemeldet, liest dessen Sprachmodell den Auftrag. Ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
 
 1. Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.
 2. **Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach. Dabei steht, warum er fragt und was jede Antwort bewirkt; sein Vorschlag ist markiert. Antwort anklicken oder selbst schreiben.
@@ -390,11 +390,11 @@ Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-a
 <a id="t-assistant-wissen"></a>
 ### Wissen des Assistenten: Fachwissen, eigene Unterlagen, Korrekturen
 
-*Antwortet Claude hier im Chat, schlägt es in einer Wissensbasis zu Elektronik, Bauteilen, Layout und Fertigung nach. Du kannst eigene Unterlagen ergänzen und Antworten korrigieren.*
+*Antwortet der Assistent hier im Chat, schlägt er in einer Wissensbasis zu Elektronik, Bauteilen, Layout und Fertigung nach. Du kannst eigene Unterlagen ergänzen und Antworten korrigieren.*
 
 Geht der Chat hier mit Claude Code, steht oben im Assistenten der Knopf **Wissen**. Er öffnet die Wissensbasis. Darin stehen 24 geprüfte Themen Grundwissen – von Widerständen, Kondensatoren und Spannungsreglern über Entkopplung, USB, CAN und Motortreiber bis zu Leiterbahnbreite, Abständen, Lagenaufbau, Masseführung, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung – dazu die ganze BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen.
 
-Claude schlägt dort über das Werkzeug „search_knowledge“ nach. Gesucht wird nach Wörtern, auf deinem Rechner und ohne Internet. Programme, die du über **KI verbinden (MCP)** anschließt, benutzen diese Wissensbasis nicht.
+Der Assistent schlägt dort über das Werkzeug „search_knowledge“ nach. Gesucht wird nach Wörtern, auf deinem Rechner und ohne Internet. Programme, die du über **KI verbinden (MCP)** anschließt, benutzen diese Wissensbasis nicht.
 
 ![Wissen des Assistenten](img/assistant-wissen.jpg)
 *Wissen des Assistenten*
@@ -1660,10 +1660,10 @@ Siehe auch: [Leiterbahnen verlegen](#t-layout-route) · [Regeln und Netzklassen]
 
 **verlegen**, **Alle … Netze verlegen** und „Lagen übernehmen + neu verlegen“ rechnen im Hintergrund. Ein Fenster zeigt den Schritt, das Netz, den Durchgang und wie viele Verbindungen im bisher besten Durchgang offen blieben. Die Platine ist so lange gesperrt.
 
-![„Alle 26 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang](img/layout-routejob.jpg)
-*„Alle 26 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang*
+![„Alle 26 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im ersten Durchgang](img/layout-routejob.jpg)
+*„Alle 26 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im ersten Durchgang*
 
-**1** Was gerechnet wird, darunter der Fortschritt über alle Durchgänge · **2** Schritt, gerade verlegtes Netz und die Zeit seit dem Start · **3** Durchgang und wie viele Verbindungen im bisher besten offen blieben · **4** Stoppen und behalten übernimmt den besten Zwischenstand · **5** Abbrechen (Esc) lässt die Platine, wie sie war
+**1** Was gerechnet wird, darunter der Fortschritt über alle Durchgänge · **2** Schritt, was gerade läuft, und die Zeit seit dem Start · **3** Durchgang; ab dem zweiten steht hier auch, wie viele Verbindungen im bisher besten offen blieben · **4** Stoppen und behalten übernimmt den besten Zwischenstand, sobald es einen gibt · **5** Abbrechen (Esc) lässt die Platine, wie sie war
 
 - **Abbrechen** oder **Esc** beendet die Rechnung – die Platine bleibt unverändert.
 - **Stoppen und behalten** übernimmt den besten Zwischenstand. Der Knopf wird frei, sobald es einen gibt.
