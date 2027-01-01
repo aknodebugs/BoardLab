@@ -23,7 +23,7 @@ export interface Work<Wish = object, Setup = object> {
   /** was der nächste Aufruf außerdem wissen muss */ note?: string
 }
 /** Zu Ende gebracht, ohne dass es jemand erfahren hat; result: Antwort des Verlegens für den nächsten Aufruf */
-export interface Done { text: string; told?: true; result?: object }
+export interface Done { text: string; told?: true; /** Die Antwort ging hinaus. Stellt sich heraus, dass sie niemand gelesen hat, gilt der Vermerk doch */ heard?: true; result?: object }
 
 /** So lange (ms) gilt ein Lebenszeichen: Prozessnummern werden neu vergeben */
 const FRESH = 90_000

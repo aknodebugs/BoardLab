@@ -199,6 +199,15 @@ async function main() {
         await c.end()
       })
       ok(!off.length, 'Einrichten, Umriss, Schaltplan, einzelne Bahnen: ganz oder gar nicht, und immer gesagt (' + early + ' von 20 waren schon fertig) ' + off.join(' || '))
+      {
+        // Der Abbruch trifft genau das Ende: Die Antwort ist schon unterwegs, das Programm liest sie aber nicht mehr
+        const late: string[] = []; await each([['easyeda_schematic', { nets: { A: ['R1.1'] } }], ['easyeda_board', { layers: 4, outline: { width: 60, height: 40 } }], ['easyeda_board', { tracks: [{ net: 'A', layer: 'B.Cu', points: [[5, 25], [10, 30]] }] }], ['easyeda_board', ROUTE]] as [string, object][], async ([tool, a]) => {
+          const p = new Place({ dauer: 100 }), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); const r = c.tool(tool, a); await r.done; const normal = (await c.call('easyeda_project', { action: 'status' })).text; if (SAYS.test(normal)) late.push(`${tool}: gelesene Antwort und doch gemeldet`)
+          const q = c.tool(tool, a); await q.done; c.cancel(q.id); const s = await c.call('easyeda_project', { action: 'status' }); if (!/zu Ende/.test(s.text)) late.push(`${tool} ${JSON.stringify(a).slice(0, 30)}: nicht gesagt`)
+          // Auch die Antwort, in der es stand, kann verloren gehen
+          const z = c.tool(tool, a); await z.done; c.cancel(z.id); const t = c.tool('easyeda_project', { action: 'status' }); await t.done; c.cancel(t.id); if (!/zu Ende/.test((await c.call('easyeda_project', { action: 'status' })).text)) late.push(`${tool}: Hinweis ging mit der verworfenen Antwort verloren`); await c.end() })
+        ok(!late.length, 'Abbruch im Augenblick des Fertigwerdens: gesagt, und nur dann ' + late.join(' || '))
+      }
       // Absturz zwischen zwei Eingriffen: Zurückspielen holt auch, was nicht Kupfer ist
       const p = new Place({ ms: 500, zu: true }), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); void c.tool('easyeda_schematic', { nets: { A: ['R1.1'] } }); while (!p.log.includes('schaltplan')) await sleep(10); c.p.kill('SIGKILL'); await c.gone
       const d = await new Client(p).hello(), o = await d.call('easyeda_project', { action: 'open', path: p.path }); ok(/unterbrochen/.test(String(o.json.interrupted)), 'Absturz im Schaltplan: gesagt ' + o.json.interrupted); const b = await back(d); ok(!b.error && p.sch() === 'Fassung 0' && p.whole(), 'Sicherung zurückgespielt, samt Schaltplan ' + b.text.slice(0, 200)); const again = await back(d); ok(!again.error && p.sch() === 'Fassung 1', 'noch einmal holt den Stand von eben zurück ' + again.text.slice(0, 100)); await d.end()

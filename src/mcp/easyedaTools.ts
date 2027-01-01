@@ -145,8 +145,17 @@ class Wechsel {
   /** Platine, an der dieser Server gerade etwas angefangen hat */
   private mine: Memo | null = null
   private timer?: NodeJS.Timeout
-  /** in diesem Aufruf fertig geworden */
-  private ended: Memo | null = null
+  /** Was zurückzunehmen ist, wenn die Antwort auf Aufruf n doch niemand gelesen hat: Der Abbruch kann noch kommen, wenn sie schon unterwegs ist */
+  private readonly unread = new Map<number, (() => void)[]>()
+  private ifUnread(n: number, undo: () => void) { if (!n) return; this.unread.set(n, [...this.unread.get(n) ?? [], undo]); for (const k of this.unread.keys()) if (this.unread.size > 20) this.unread.delete(k); else break }
+  /** Aufruf n ist abgebrochen (server.ts). Kommt das vor seinem Ende an, weiß es end() schon */
+  unheard(n: number) { const l = this.unread.get(n); this.unread.delete(n); for (const f of l ?? []) f() }
+  /** Merken, dass etwas zu Ende ist. Gesagt wird es nur, wenn die Antwort darauf niemand liest */
+  private finished(m: Memo, text: string, result?: object) {
+    const d: Done = { text, ...(result ? { result } : {}) }; m.done = d
+    if (!this.alone && !this.s.unheard?.()) { d.heard = true; this.ifUnread(this.s.call ?? 0, () => { if (m.done === d) { delete d.heard; this.keep(m) } }) }
+  }
+  private keep(m: Memo) { const l = this.link; this.link = m; this.remember(); this.link = l }
   /** Der Server geht zu Ende: bis dahin fertig oder zurück */
   private hurry = 0
   /** Es rechnet niemand mehr mit einer Antwort: kein Projekt neu öffnen */
@@ -170,8 +179,7 @@ class Wechsel {
   private async marked(m: Memo, foreign = false) { await settled(m.path); m.mark = markOf(m.path); if (foreign && m.open) m.open.mixed = true; const l = this.link; this.link = m; this.remember(); this.link = l }
   /** Die Platine ist wieder heil. text: für den nächsten Aufruf, falls auf diesen niemand mehr wartet */
   private end(m: Memo, text?: string, result?: object) {
-    // Ob die Antwort noch jemand liest, zeigt sich erst am Ende des Aufrufs (settle)
-    m.done = { text: text ?? `${m.open?.what ?? 'Die letzte Änderung'} in EasyEDA ist zu Ende geführt, obwohl der Aufruf abgebrochen wurde.${m.saved ? ` Zurück zum Stand davor: ${RESTORE}.` : ''}`, ...(result ? { result } : {}) }; this.ended = this.alone ? null : m
+    this.finished(m, text ?? `${m.open?.what ?? 'Die letzte Änderung'} in EasyEDA ist zu Ende geführt, obwohl der Aufruf abgebrochen wurde.${m.saved ? ` Zurück zum Stand davor: ${RESTORE}.` : ''}`, result)
     m.open = undefined; m.job = undefined; if (this.mine === m) this.mine = null; this.remember()
   }
   /** Ein Eingriff, den EasyEDA in einem Stück ausführt */
@@ -192,15 +200,14 @@ class Wechsel {
     this.said = w.at; throw new Error(`Nichts geändert. ${w.wish && this.mine === m ? `${runningText(w)} Danach geht es weiter.` : brokenText(w)}`)
   }
   /** Für die nächste Antwort, gleich welchen Werkzeugs */
-  news(): string[] {
+  news(n = 0): string[] {
     const m = this.link; if (!m) return []
-    const d = m.done; if (d && !d.told) { if (d.result) m.done = { ...d, told: true }; else m.done = undefined; this.remember(); return [d.text] }
+    const d = m.done; if (d && !d.told && !d.heard) { d.told = true; this.remember(); this.ifUnread(n, () => { if (m.done === d) { delete d.told; this.keep(m) } }); return [d.text] }
     const w = m.open; if (!w || w.at === this.said || elsewhere(w) || this.mine === m && !w.left) return []
-    this.said = w.at; return [this.mine === m ? runningText(w) : brokenText(w)]
+    this.said = w.at; this.ifUnread(n, () => { this.said = 0 }); return [this.mine === m ? runningText(w) : brokenText(w)]
   }
   /** Nach jedem Aufruf: Fehlt auf der Platine noch etwas, geht es weiter, sobald niemand mehr fragt */
   settle() {
-    const f = this.ended; this.ended = null; if (f?.done && !this.s.unheard?.()) { f.done = undefined; const l = this.link; this.link = f; this.remember(); this.link = l }
     const m = this.mine, w = m?.open; clearTimeout(this.timer); this.s.hold?.(false, !!w?.wish); if (!m || !w?.wish) return
     if (this.s.unheard?.() && !w.left) { w.left = true; const l = this.link; this.link = m; this.remember(); this.link = l }
     this.timer = setTimeout(() => void this.turn(() => this.tend()), this.hurry ? 0 : w.left ? 300 : ALONE)
@@ -373,7 +380,7 @@ class Wechsel {
         const path = join(made.folder, leaf, leaf + '.eprj3')
         for (let i = 0; i < 20 && !existsSync(path); i++) await wait(300)
         if (!existsSync(path)) throw new Error(`EasyEDA hat das Projekt angelegt, aber nicht als Projektordner (${path} fehlt). In den Einstellungen von EasyEDA Pro den Betrieb mit lokalen Projekten („Half-Offline") wählen und es in EasyEDA als Projektordner (.eprj3) speichern.`)
-        this.link = null; this.setLink(path); this.free = false; this.fresh(path); const s = await e.session(path); if (this.s.unheard?.()) { this.link!.done = { text: `Das Projekt ${path} ist angelegt und verbunden, obwohl der Aufruf abgebrochen wurde.` }; this.remember() }
+        this.link = null; this.setLink(path); this.free = false; this.fresh(path); const s = await e.session(path); this.finished(this.link!, `Das Projekt ${path} ist angelegt und verbunden, obwohl der Aufruf abgebrochen wurde.`); this.remember()
         return { created: path, ...await e.invoke<object>(s.id, LIST), next: 'easyeda_schematic: Teile mit LCSC-Nummer setzen (parts), danach Pins verbinden (nets).' }
       })
     }
@@ -420,7 +427,7 @@ class Wechsel {
       if (!a.route || rest.length) throw new Error(m0.open && this.mine !== m0 ? `Nichts geändert. ${brokenText(m0.open)}` : `Der Autorouter von EasyEDA rechnet noch. Zuerst easyeda_board nur mit route: {} aufrufen, bis er fertig ist, oder mit route: {"stop": true} abbrechen.`); return this.route(a.route)
     }
     // Ohne den Aufrufer fertig geworden: Seine nächste Frage danach darf nicht alles neu verlegen
-    if (a.route && !rest.length && !a.route.stop && m0.done?.result && (!Object.keys(a.route).length || JSON.stringify(a.route) === JSON.stringify((m0.done.result as { wish?: RouteWish }).wish))) { const { wish: _, ...r } = m0.done.result as Record<string, unknown>; m0.done = undefined; this.remember(); return { ...r, note: 'Das Verlegen ist schon zu Ende gelaufen, das ist sein Ergebnis. Neu verlegen: denselben Aufruf noch einmal.' } }
+    if (a.route && !rest.length && !a.route.stop && m0.done?.result && !m0.done.heard && (!Object.keys(a.route).length || JSON.stringify(a.route) === JSON.stringify((m0.done.result as { wish?: RouteWish }).wish))) { const d = m0.done, { wish: _, ...r } = d.result as Record<string, unknown>; this.finished(m0, d.text, d.result); this.remember(); return { ...r, note: 'Das Verlegen ist schon zu Ende gelaufen, das ist sein Ergebnis. Neu verlegen: denselben Aufruf noch einmal.' } }
     if (!a.route?.stop) this.clear(m0)
     if (a.route?.stop) return { note: 'Es läuft kein Autorouter.' }
     if (single) return this.copper(a)
@@ -769,7 +776,7 @@ const ref = z.string().regex(/^[A-Za-z][\w-]{0,19}$/, 'Bezeichner wie "R1"'), pi
  */
 export function registerEasyTools(tool: ToolFn, s: Session, turn?: (run: () => Promise<unknown>) => unknown) {
   const w = new Wechsel(s, turn), run = <A>(f: (a: A) => Promise<unknown>) => async (a: A) => { try { return await f(a) } finally { w.settle() } }
-  if (findEasy()) { s.easyLock = name => w.lock(name); s.onInputs = b => w.keepInputs(b); s.easyNews = () => w.news(); s.easyEnd = () => w.leave(); w.resume() }
+  if (findEasy()) { s.easyLock = name => w.lock(name); s.onInputs = b => w.keepInputs(b); s.easyNews = n => w.news(n); s.easyUnread = n => w.unheard(n); s.easyEnd = () => w.leave(); w.resume() }
   tool('easyeda_project', 'EasyEDA Pro: Projekt anlegen, öffnen, Teile suchen, Stelle zeigen, Stand, Sicherung zurückspielen.¦ Die Platine entsteht und ändert sich nur in EasyEDA, BoardLab prüft: easyeda_schematic → easyeda_board → easyeda_check → in EasyEDA beheben → easyeda_check. Gearbeitet wird im Projektordner (.eprj3), den EasyEDA und die Festplatte gegenseitig aktuell halten. Vor jeder Änderung legt BoardLab eine Sicherung an. Bricht ein Aufruf ab, bringt BoardLab die Änderung zu Ende; war das nicht möglich, steht interrupted in der Antwort.', {
     action: z.enum(['status', 'create', 'open', 'search', 'show', 'restore']).describe('¦restore: Stand vor der letzten Änderung von BoardLab zurückholen; was seitdem dazukam, geht verloren, darum vorher den Nutzer fragen'), confirm: z.string().max(12).optional().describe('¦restore: Zahl aus der Ablehnung, erst nach dem Ja des Nutzers'), name: z.string().optional().describe('¦create: Name aus Buchstaben, Ziffern, Bindestrich'), path: z.string().optional().describe('.eprj3-Datei'), board: z.string().optional().describe('¦open: welche Platine, wenn es mehrere gibt'), query: z.string().max(100).optional().describe('¦search: z. B. "AMS1117-3.3"'), place: z.string().optional().describe('show: Teil oder "x,y"¦ (at aus einem Befund)'), boardlab_edits: z.boolean().optional().describe('nur auf ausdrücklichen Wunsch: BoardLab ändert selbst¦; open')
   }, run(a => w.project(a)), 'files')
