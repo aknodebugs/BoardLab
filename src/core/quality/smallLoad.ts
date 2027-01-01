@@ -4,6 +4,7 @@ import type { Footprint } from '../model'
 import { isConnector } from '../design/place'
 import { icDraw } from '../parts/icDraw'
 import { ohmOf } from '../parts/resolve'
+import { isSupplyRail } from '../netNames'
 import { fetChannel, fetNets, isFet, prefix, type LimitCheck, type LimitCtx } from '../review/derating'
 import { isLedPart } from '../review/diodes'
 import { regulatorNets } from '../review/voltages'
@@ -41,7 +42,7 @@ function loadAt(c: LimitCtx, self: Footprint, net: number): number {
     if (/^(C|TP|FID)$/.test(k)) return 0
     if (isCoil(c, f)) {
       // Nur die Spule: Am Kontakt hängt die fremde Last. Erkennbar am Anschlussnamen oder an der Freilaufdiode über denselben zwei Netzen
-      const spule = (p: Footprint['pads'][number]) => COIL.test(role(c, f, p.num)) || COIL.test(p.num), diode = far.find(n => others.some(d => /^D$/.test(prefix(d)) && c.nets(d).length === 2 && c.nets(d).includes(n)))
+      const spule = (p: Footprint['pads'][number]) => COIL.test(role(c, f, p.num)) || COIL.test(p.num), diode = far.find(n => others.some(d => /^D$/.test(prefix(d)) && c.nets(d).length === 2 && c.nets(d).includes(n)) || others.length > 0 && self.pads.some(p => p.net === n && /^(COM|CLAMP)$/i.test(role(c, self, p.num))))
       const feed = pads.every(spule) ? far.find(n => f.pads.some(p => p.net === n && spule(p))) : pads.length === 1 && !pads.some(p => role(c, f, p.num)) ? diode : undefined, v = feed === undefined ? undefined : c.v(feed), w = /(\d+(?:[.,]\d+)?)\s*(m?)W\b/i.exec(f.value)
       return !v || STRONG.test(id) ? Infinity : Math.max(COIL_W, w ? +w[1].replace(',', '.') * (w[2] ? 1e-3 : 1) * 1.2 : 0) / Math.abs(v)
     }
@@ -57,6 +58,15 @@ function loadAt(c: LimitCtx, self: Footprint, net: number): number {
   }
   // Am Netz der Versorgung sagt die Summe nichts über den Schalter: dort hängen auch seine Quellen
   return others.length ? others.reduce((s, f) => s + one(f), 0) : 0
+}
+/** Kann dieser Schalter die Schiene auch speisen (ideale Diode, Umschalter zwischen Quellen)? Die Körperdiode eines P-Kanals leitet vom Drain zur Source, auch ausgeschaltet:
+ *  Liegt am Drain eine Quelle, hilft das Gate nicht. Was dort hängt, entscheidet; ist es nur eine Klemme, sagen Netzname und Ruhelage des Gates, ob sie Ein- oder Ausgang ist */
+function feedsBack(c: LimitCtx, f: Footprint, d: number, s: number, g: number | undefined): boolean {
+  const l = partsAt(c, d, f), plug = l.some(x => isConnector(x) || /^(J|P|CN|CON|X)$/.test(prefix(x)))
+  if (l.some(x => /^(BT|BAT|B)$/.test(prefix(x)) || isConnector(x) && /USB/i.test(`${x.value} ${x.lib}`) || /^(D|CR)$/.test(prefix(x)) && !isLedPart(x) && cathode(c, x, d) !== false && c.nets(x).some(n => n !== d && !c.gnd(n)) || c.isIC(x) && !padsAt(x, d).every(p => DRAINS.test(role(c, x, p.num))))) return true
+  const pull = (to: (n: number) => boolean) => !!g && (to(g) || c.on(g).some(q => /^R/.test(prefix(q.f)) && c.nets(q.f).length === 2 && c.nets(q.f).some(n => n !== g && to(n))))
+  // Gate in Ruhe an Masse: immer leitend, so schaltet man keine Last
+  return plug && (pull(c.gnd) && !pull(n => n === s) || isSupplyRail(c.board.nets[d] ?? '') && !pull(n => n === s))
 }
 /** Was dieses Netz höchstens liefert: der eingetragene Strom oder der Grenzstrom der Regler, die es speisen, wenn nachweislich kein anderer Weg hineinführt */
 function supplyOf(c: LimitCtx, limits: readonly LimitCheck[], net: number): number {
@@ -79,7 +89,7 @@ function supplyOf(c: LimitCtx, limits: readonly LimitCheck[], net: number): numb
         if (padsAt(f, n).every(p => /^(G|GATE|B|BASE)\d?$/i.test(role(c, f, p.num)))) continue
         const x = isFet(c, f) ? fetNets(c, f) : undefined; if (!x?.sure) return Infinity
         // Abgang: P-Kanal mit der Source an der Schiene oder Schalter gegen Masse. Andersherum speist er sie
-        const to = x.s === n ? x.d : x.s; if (to !== undefined && c.gnd(to) || x.s === n && fetChannel(c, f) === 'P') continue
+        const to = x.s === n ? x.d : x.s; if (to !== undefined && c.gnd(to) || x.s === n && to !== undefined && fetChannel(c, f) === 'P' && !feedsBack(c, f, to, n, x.g)) continue
         return Infinity
       }
       if (c.isIC(f)) {
@@ -91,6 +101,8 @@ function supplyOf(c: LimitCtx, limits: readonly LimitCheck[], net: number): numb
   }
   return regs ? sum : Infinity
 }
+/** Sind die Lasten an allen diesen Ausgängen eines Bausteins belegt klein (je Ausgang höchstens limit A)? */
+export const smallOutputs = (c: LimitCtx, f: Footprint, outs: readonly number[], limit: number): boolean => outs.length > 0 && outs.every(n => loadAt(c, f, n) <= limit)
 /** Ist belegt, dass dieser Schalter nur wenig Strom führt? Rückgabe: Obergrenze in A, sonst undefined */
 export function smallLoad(c: LimitCtx, limits: readonly LimitCheck[], f: Footprint, limit: number | undefined): number | undefined {
   if (!limit || !/^(Q|T|M)\d/i.test(f.ref)) return undefined

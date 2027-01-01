@@ -52,7 +52,9 @@ let put: ((r: SimRun) => void) | undefined
 export function recorded<T>(run: () => T): { out: T; ran?: SimRun } { let got: SimRun | undefined; put = r => { got = r }; try { const out = run(); return { out, ...(got ? { ran: got } : {}) } } finally { put = undefined } }
 /** Was die Rechnung für das Gesamturteil bedeutet. Als Quellen zählen die wirklich angesetzten, auch die nach Netznamen */
 function ran(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr'>, l: BenchFinding[]): SimRun {
-  const given = givenOf({ volts: p.tr.sources.map(s => [s.net, s.v]), loads: a.loads, closed: a.closed, pots: a.pots_percent, ambient: AMBIENT, ics: a.ic_loads }), trial = offProject(board, given)
+// Alles, was die Rechnung bekommt, steht in setup(): Was hier keinen eigenen Platz hat, landet in more und muss beim nächsten Mal gleich sein. auto steckt in den angesetzten Quellen
+  const { sources = [], loads = [], closed, pots, icLoads, auto: _, ...rest } = setup(a), more = { ...rest, sources: sources.map(({ net, v: _v, rs: _r, ...x }) => (Object.values(x).some(y => y !== undefined) ? { net, ...x } : 0)), loads: loads.map(({ net, r: _r, i: _i, ...x }) => (Object.values(x).some(y => y !== undefined) ? { net, ...x } : 0)) }
+  const given = givenOf({ volts: p.tr.sources.map(s => [s.net, s.v]), series: sources.map(s => [s.net, s.rs]), loads: a.loads, closed, pots, ambient: AMBIENT, ics: icLoads, more }), trial = offProject(board, given)
   return { found: simNotes(board, l, given), parts: [...new Set(p.tr.netlist.elems.filter(e => !e.meta?.aux).map(e => e.ref))], given, ...(trial ? { trial } : {}) }
 }
 function judge(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr' | 'values'>, full = false) {
