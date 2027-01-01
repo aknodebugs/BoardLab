@@ -9,6 +9,7 @@ import type { ValueCoverage } from './coverage'
 import { pinsNotChecked } from '../review/pinRules'
 import { isSettled, type Marks } from './settled'
 import { measuredState } from '../current/measured'
+import { simState } from '../review/simNotes'
 import { leftovers } from './leftover'
 import { opinionLines } from './opinionLines'
 import type { Board } from '../model'
@@ -140,6 +141,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const pt = (way: PointWay) => (text: string): OpenPoint => ({ text, way, key: text }), dot = (t: string) => t.replace(/\.$/, '')
   // Vorbehalte der Bewertung: Überlappung und Verbindung sind Warnungen mit eigener Freigabe. Eine zu schmale Bahn ist mit dem vollen Netzstrom
   // gerechnet und kann an Abzweigen in Ordnung sein, eine ausgefallene Rechnung lässt sich nicht bauen: beides entscheidet der Nutzer
+  const sims = simState(board, board.measured?.sim, [...blockers.map(g => `${g.title}: ${g.detail}`), ...sound.risks.map(r => r.text), ...heat.risks.map(r => r.text), ...sound.warnings.map(f => withRefs(f.title, f.refs)), ...broken.map(p => `${p.title} ${p.refs.join(' ')} ${p.how}`)])
   const every = [
     ...(o.assumptions ?? []).map(a => ({ text: `Annahme bestätigen lassen: ${a}`, way: 'annahmen' as const, key: a })),
     ...[...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
@@ -147,6 +149,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...sound.risks.map((r): OpenPoint => ({ ...r, way: 'risk' })),
     // Was die Belastungsprobe zu demselben Teil schon meldet, nicht noch einmal
     ...heat.risks.filter(r => !broken.some(p => p.unit === '°C' && p.refs.some(x => r.key === `Zu heiß: ${x}`))).map((r): OpenPoint => ({ ...r, way: 'risk' })),
+    ...sims.risks.map((r): OpenPoint => ({ ...r, way: 'risk' })),
     ...sound.warnings.map(f => pt('warnung')(withRefs(f.title, f.refs))),
     ...score.reservations.map((t): OpenPoint => ({ ...pt(/accept_warning/.test(t) ? 'warnung' : 'risk')(t), ...score.reserve[t] })),
     ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : { ...pt('risk')(t), ...(HARM.test(t) ? { single: true } : {}) }),
@@ -179,7 +182,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     // steht bei Platinen aus einem Wunsch schon als offener Punkt da (hazards.ts), bis der Nutzer es hinnimmt
     ...(!o.risks?.some(r => /^Not-Aus/.test(r)) && board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
     ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
-    ...mainsLine(board), ...heat.confirm, ...opinion.confirm([...shown, ...left]), ...left,
+    ...mainsLine(board), ...heat.confirm, ...sims.confirm, ...opinion.confirm([...shown, ...left]), ...left,
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : []),
     ...(taken.length ? [`${taken.length} hingenommene Punkte noch einmal ansehen: ${taken.map(x => pointKey(x.text)).slice(0, 6).join(', ')}${taken.length > 6 ? ' …' : ''}`] : [])

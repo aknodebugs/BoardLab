@@ -25,6 +25,9 @@ import { calibSettings, powerAssumptions } from '../core/thermal/partPower'
 import { withCalib } from '../core/thermal/measure'
 import { isGround } from '../core/netNames'
 import { boardPowers } from './checks3'
+import { applyPlugs, treeReport } from '../core/current/plugAsk'
+import { powerTree } from '../core/current/tree'
+import { treeAmps, treeTerms } from '../core/current/treeUse'
 
 const r = (v: number, d = 3) => +v.toFixed(d), at = (p: Vec2) => ({ x: r(p.x, 2), y: r(p.y, 2) })
 const de = (v: number, d = 2) => String(+v.toFixed(d)).replace('.', ',')
@@ -144,7 +147,7 @@ export function returnPaths(s: Session, a: { nets?: string[]; limit?: number }) 
   }
 }
 
-export interface PowerArgs { nets?: { net: string; from: string[]; to: { pads: string[]; amps: number }[] }[]; powers?: Record<string, number>; ambient_c?: number }
+export interface PowerArgs { connectors?: Record<string, string>; nets?: { net: string; from: string[]; to: { pads: string[]; amps: number }[] }[]; powers?: Record<string, number>; ambient_c?: number }
 /** Zellen je Netz und für die Platine: genug für die engste Stelle, in wenigen Sekunden gerechnet */
 const CELLS = 25_000
 /** So viele Netze rechnet power_thermal auf einmal */
@@ -156,7 +159,8 @@ export function powerThermal(s: Session, a: PowerArgs) {
   // Zu viele Netze auf einmal: die mit dem größten Strom zuerst, den Rest nennen statt abzubrechen
   const sum = (n: NonNullable<PowerArgs['nets']>[number]) => n.to.reduce((x, t) => x + t.amps, 0), all = a.nets ?? [], kept = all.length > NETS_MAX ? new Set(all.slice().sort((x, y) => sum(y) - sum(x)).slice(0, NETS_MAX)) : undefined, later = kept ? all.filter(n => !kept.has(n)).map(n => n.net) : []
   if (kept) a = { ...a, nets: all.filter(n => kept.has(n)) }
-  const b = s.need(), ambient = a.ambient_c ?? 25, terms: Record<string, CurrentTerminal[]> = {}
+  // Angaben je Stecker: Der Leistungsbaum rechnet daraus die Ströme aller Netze. Die offene Platine ändert sich nicht
+  const b = a.connectors ? applyPlugs(s.need(), a.connectors) : s.need(), tree = b.plugs ? powerTree(b) : undefined, ambient = a.ambient_c ?? 25, terms: Record<string, CurrentTerminal[]> = {}
   for (const ref of Object.keys(a.powers ?? {})) if (!b.footprints.some(f => f.ref === ref)) throw new Error(`powers: Bauteil ${ref} gibt es nicht.`)
   for (const n of a.nets ?? []) {
     const net = s.net(n.net), key = b.nets[net], take = (name: string) => { const p = padOf(b, name); if (p.pad.net !== net) throw new Error(`Pad ${name} liegt nicht an ${n.net}, sondern an ${p.pad.net ? s.netName(p.pad.net) : 'keinem Netz'}.`); return { ref: p.ref, pad: p.pad.num } }
@@ -164,29 +168,38 @@ export function powerThermal(s: Session, a: PowerArgs) {
     terms[key] = [...n.from.map(p => ({ ...take(p), role: 'source' as const, current: 0 })), ...n.to.flatMap(t => t.pads.map(p => ({ ...take(p), role: 'load' as const, current: t.amps / t.pads.length })))]
     const both = n.to.flatMap(t => t.pads).find(p => n.from.includes(p)); if (both) throw new Error(`Pad ${both} steht in ${n.net} zugleich in from und to. So flösse kein Strom durch das Kupfer.`)
   }
+  const derived = tree?.ready ? treeTerms(b, NETS_MAX) : undefined; for (const [n, l] of Object.entries(derived?.terms ?? {})) if (!terms[n] && Object.keys(terms).length < NETS_MAX) terms[n] = l
   // Die Ströme aus nets gelten auch für die Verluste der Bauteile an diesen Netzen, nicht nur für das Kupfer
   const own = rulesOf(b), amps = Object.fromEntries((a.nets ?? []).map(n => [b.nets[s.net(n.net)], n.to.reduce((x, t) => x + t.amps, 0)])), fed = { ...b, rules: { ...own, netCurrent: { ...own.netCurrent, ...amps } } }
-  const { auto, eff, pp } = boardPowers(fed, a.powers ?? {}, ambient), nets = Object.keys(terms), left = [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
-  if (!nets.length && !pp.length) throw new Error('Weder Ströme noch Verlustleistungen bekannt: nets mit from und to angeben oder powers (W je Bauteil).')
+  const { auto, eff, pp } = boardPowers(fed, a.powers ?? {}, ambient), nets = Object.keys(terms), report = tree ? treeReport(b, tree) : undefined, left = tree?.ready ? [] : [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
+  if (report && !tree!.ready && !nets.length) return { ...report, note: 'Noch nichts gerechnet: Es fehlt eine Angabe, siehe ask_user.' }
+  if (!nets.length && !pp.length) throw new Error('Weder Ströme noch Verlustleistungen bekannt: connectors (je Stecker, was anliegt) oder nets mit from und to angeben oder powers (W je Bauteil).')
+  if (report && !b.outline[0]?.length) return { ...report, note: 'Nur der Leistungsbaum: Ohne Umriss (set_outline) lassen sich Kupfer und Wärme nicht rechnen.' }
   if (!b.outline[0]?.length) throw new Error('Die Platine hat noch keinen Umriss (set_outline).')
   const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, withCalib(calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, []), b.thermalMeasure?.calib)), t = c.thermal, stable = c.converged || !c.results.length
   // Fehlt das Kupfer zwischen Quelle und Last, fließt in der Rechnung nichts. Eine Temperatur ohne diesen Strom ist kein Ergebnis
   const cut = c.results.filter(q => q.loads.some(l => !l.connected)).map(q => q.net.replace(/^\//, '')), valid = stable && !cut.length
   // Für das Gesamturteil festhalten: Was hier auffällt, darf nicht nur in dieser Antwort stehen
-  const seen = measuredOf(b, c, Object.keys(a.powers ?? {})), note = (n: CopperNote): Tight => ({ net: n.net.replace(/^\//, ''), j: n.j, amps: n.amps, ...(n.rise !== undefined ? { rise: n.rise } : {}) }), kept2 = mergeMeasured(b.measured, seen); if (JSON.stringify(kept2) !== JSON.stringify(b.measured)) s.board = { ...b, measured: kept2 }
+  const seen = measuredOf(b, c, Object.keys(a.powers ?? {})), note = (n: CopperNote): Tight => ({ net: n.net.replace(/^\//, ''), j: n.j, amps: n.amps, ...(n.rise !== undefined ? { rise: n.rise } : {}) })
   let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
+  /** Ist der Wärmewiderstand nur aus der Gehäuseform geschätzt, gehört das bei einem heißen Bauteil neben die Zahl */
+  const guessed = (p: (typeof t.parts)[number]) => { const q = pp.find(x => x.ref === p.ref); return q?.rb && (q.uRb ?? 0) >= 0.5 && (p.basis?.hi ?? p.steadyJunction) > p.tMax ? { estimated: `Wärmewiderstand Chip zu Platine ${r(q.rb, 1)} K/W aus der Gehäuseform geschätzt, das sind ${r(p.steadyJunction - p.steadyBoard, 0)} K. RθJB aus dem Datenblatt macht chip_c genauer.` } : {} }
+  const least = new Set(tree ? [...treeAmps(b)].filter(([n, x]) => !x.complete && !(a.nets ?? []).some(y => b.nets[s.net(y.net)] === n)).map(([n]) => n) : [])
   const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length
+  // Was nur mit einem Mindeststrom oder ohne bekannte Leistung gerechnet ist, ersetzt keinen schlechteren Befund. Die Angaben aus connectors bleiben außen vor
+  const open = s.need(), was = new Map((open.measured?.copper ?? []).map(q => [q.net, q.j])), kept2 = mergeMeasured(open.measured, { ...seen, done: (seen.done ?? []).filter(p => !lost.includes(p.ref) || a.powers?.[p.ref] !== undefined), copper: seen.copper.filter(q => !least.has(q.net) || !((was.get(q.net) ?? 0) > q.j)) }); if (JSON.stringify(kept2) !== JSON.stringify(open.measured)) s.board = { ...open, measured: kept2 }
   return {
-    ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
-    nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
+    ...report, ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
+    nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), ...(least.has(q.net) ? { at_least: 'Mindestwert, nicht alle Lasten bekannt' } : {}), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
       ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
     ...(later.length ? { next_call: `Mehr als ${NETS_MAX} Netze auf einmal: gerechnet sind die mit dem größten Strom. Noch offen, bitte in einem zweiten Aufruf: ${later.join(', ')}.` } : {}),
+    ...(derived?.left.length ? { smaller_nets_not_calculated: derived.left } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
-      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
+      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })) } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
-    assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.'
+    assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.' + (tree ? ' Ströme aus connectors sind hergeleitet, Wirkungsgrade sind Richtwerte.' : '')
   }
 }
 
@@ -202,8 +215,9 @@ export function registerLayoutTools(tool: ToolFn, s: Session) {
     nets: names.optional(), pads: z.array(z.array(z.string()).length(2)).max(100).optional().describe('[["C4.1", "U3.3"]]')
   }, a => measureLayout(s, a), true)
   tool('return_paths', 'Rückstromwege (EMV) mit Ort: Bahnen ohne Bezugsfläche, Schlitze darin, Lagenwechsel schneller Signale ohne Masse-Via.', { nets: names.optional(), limit: z.number().int().min(1).max(200).optional() }, a => returnPaths(s, a), true)
-  tool('power_thermal', 'Strom & Wärme wie in der App: Spannungsabfall, engste Stelle, Strom je Via, Temperatur von Kupfer und Bauteilen.¦ Verlustleistungen ohne powers berechnet oder geschätzt; Ströme nur für die Netze in nets.', {
+  tool('power_thermal', 'Strom & Wärme: Leistungsbaum, Spannungsabfall, Engstellen, Temperaturen.¦ Aus connectors folgen alle Ströme; nets geht vor. Verlustleistungen ohne powers berechnet oder geschätzt.', {
+    connectors: z.record(z.string(), z.string()).optional().describe('{J1: "12 V", J2: "8 Ohm"}¦ je Stecker oder Netz V, A, W oder Ohm; "nichts", wenn dort nichts hängt; "=3V3": "0,4 A" gibt eine ganze Schiene vor'),
     nets: z.array(z.object({ net: z.string(), from: z.array(z.string()).min(1), to: z.array(z.object({ pads: z.array(z.string()).min(1), amps: z.number().positive().max(1000) }).strict()).min(1) }).strict()).max(100).optional().describe('▸je Netz net, from ["J1.1"] (Quelle), to [{pads: ["U1.3"], amps: 2}]'),
-    powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Bauteil'), ambient_c: z.number().min(-60).max(150).optional()
+    powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Teil'), ambient_c: z.number().min(-60).max(150).optional()
   }, a => powerThermal(s, a), 'note')
 }

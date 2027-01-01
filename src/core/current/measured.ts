@@ -6,11 +6,13 @@ import { copperKey } from '../quality/kelvin'
 import type { Marks } from '../quality/settled'
 import type { ScoreGate } from '../design/score'
 import { classify } from '../packages'
+import { rulesOf } from '../rules'
 import { sinkLikely } from '../parts/heatsink'
 import { resolvePart } from '../parts/resolve'
-import { netCurrents } from './ampacity'
+import { netCurrents, trackLoads } from './ampacity'
 import type { CoupledResult } from './coupled'
 import { trackFlows } from './flow'
+import { mergeSim, sanitizeSim, type SimNote, type SimRun } from '../review/simNotes'
 import { busBars } from './viaShare'
 
 const de = (v: number, n = 1) => v.toFixed(n).replace('.', ',')
@@ -35,9 +37,9 @@ export interface CopperNote { net: string; amps: number; j: number; layer: strin
 export interface PartNote { ref: string; w: number; chip: number; /** ungünstigster Fall der Rechnung, wenn nur er über der Grenze liegt */ up?: number; limit: number; key: string; /** gehört dem Einbau nach an einen Kühlkörper, der nicht eingetragen ist */ sink?: true; /** woher die Leistung kam: eigens angegeben oder aus den Strömen dieser Rechnung */ from?: 'powers' | 'nets' }
 /** Befund eines Werkzeugs, das mehr braucht als die Platine (Sketch, Gegenplatine). from + ref ersetzt die vorige Prüfung derselben Sache */
 export interface ToolNote { from: string; ref: string; text: string; level: 'warn' | 'error'; key: string }
-export interface Measured { copper: CopperNote[]; parts: PartNote[]; notes?: ToolNote[] }
+export interface Measured { copper: CopperNote[]; parts: PartNote[]; notes?: ToolNote[]; /** Befunde der Schaltungssimulation (review/simNotes.ts) */ sim?: SimNote[] }
 /** Ergebnis einer Rechnung, dazu alle Teile mit gerechneter Temperatur, auch die unauffälligen */
-export interface Fresh extends Measured { done?: Pick<PartNote, 'ref' | 'w' | 'from'>[] }
+export interface Fresh extends Measured { done?: Pick<PartNote, 'ref' | 'w' | 'from'>[]; /** neue Simulation */ ran?: SimRun }
 
 /** Lage des Teils und das Kupfer seiner Netze */
 export const partKey = (b: Board, f: Footprint): string => `${f.value}|${f.lib}|${f.side}|${f.at.x.toFixed(2)},${f.at.y.toFixed(2)}|${[...new Set(f.pads.map(p => p.net))].filter(n => n > 0).slice(0, 8).map(n => copperKey(b, n)).join('.')}`
@@ -66,15 +68,24 @@ export function mergeMeasured(old: Measured | undefined, now: Fresh): Measured |
   const done = new Map((now.done ?? []).map(p => [p.ref, p])), again = (p: PartNote) => { const q = done.get(p.ref); return !!q && (!p.from || q.from === 'powers' || q.from === p.from || q.w >= p.w * 0.98) }
   const seen = new Set(now.parts.map(p => p.ref)), parts = [...(old?.parts ?? []).filter(p => !again(p) && !(seen.has(p.ref) && p.sink)), ...now.parts].filter((p, i, l) => l.findIndex(q => q.ref === p.ref) === i).slice(0, 400)
   const fresh = new Set(now.copper.map(q => q.net)), copper = [...(old?.copper ?? []).filter(q => !fresh.has(q.net)), ...now.copper].slice(-60)
-  return copper.length || parts.length || old?.notes?.length ? { copper, parts, ...(old?.notes?.length ? { notes: old.notes } : {}) } : undefined
+  const kept = now.ran ? mergeSim(old?.sim, now.ran) : old?.sim, sim = now.sim?.length ? [...(kept ?? []).filter(n => !now.sim!.some(x => x.id === n.id)), ...now.sim] : kept
+  return copper.length || parts.length || old?.notes?.length || sim?.length ? { copper, parts, ...(old?.notes?.length ? { notes: old.notes } : {}), ...(sim?.length ? { sim } : {}) } : undefined
+}
+/** Ergebnisse, die das Fenster neben dem Projekt hält: weiß auch, was schon unauffällig neu gerechnet ist, damit ein gespeicherter Befund dazu verschwindet */
+export function addFresh(old: Fresh | null, now: Fresh): Fresh {
+  const m = mergeMeasured(old ?? undefined, now) ?? { copper: [], parts: [] }, done = new Set((now.done ?? []).map(p => p.ref)), ran = now.ran ?? old?.ran
+  return { ...m, done: [...(now.done ?? []), ...(old?.done ?? []).filter(p => !done.has(p.ref))], ...(ran ? { ran } : {}) }
 }
 /** Ergebnis einer solchen Prüfung ablegen; ohne Befund verschwindet die vorige */
 export function noteTool(board: Board, from: string, ref: string, found: readonly { text: string; level: 'warn' | 'error' }[]): Board {
   const f = board.footprints.find(f => f.ref === ref), rest = (board.measured?.notes ?? []).filter(n => n.from !== from || n.ref !== ref), notes = [...rest, ...(f ? found.slice(0, 20).map(x => ({ from, ref, ...x, key: partKey(board, f) })) : [])].slice(-60)
   if (!notes.length && !board.measured?.notes) return board
   const { notes: _, ...m } = board.measured ?? { copper: [], parts: [] }, next: Measured = { ...m, ...(notes.length ? { notes } : {}) }
-  return { ...board, measured: next.copper.length || next.parts.length || next.notes ? next : undefined }
+  return { ...board, measured: next.copper.length || next.parts.length || next.notes || next.sim ? next : undefined }
 }
+
+/** Trägt mit den Schienen jede Bahn und jedes Via dieses Netzes den Strom? */
+const bridged = (b: Board, n: number, amps: number): boolean => { const rules = rulesOf(b), l = trackLoads({ ...b, rules: { ...rules, netCurrent: { ...rules.netCurrent, [b.nets[n]]: amps } } }).find(x => x.net === n); return !!l && !l.weak.length && !l.weakVias.length }
 
 export interface MeasuredState { gates: ScoreGate[]; risks: { key: string; text: string; marks: Marks; single?: true }[]; confirm: string[]; open: string[] }
 const some = (l: string[], n = 4) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : '')
@@ -89,7 +100,8 @@ export function measuredState(board: Board): MeasuredState {
     const t = tightJudge({ net: q.net, j, amps: q.amps * k, ...(q.rise !== undefined ? { rise: q.rise * k * k } : {}) }, q.like ? [{ ...q.like, j: q.like.j * k, amps: q.amps * k }] : [])
     if (q.key !== copperKey(board, n)) { if (t.state === 'zu hoch' || q.loose) stale.push(name(q.net)); continue }
     // Die Rechnung kennt nur das Kupfer der Platine. Liegt eine Schiene darüber, die den Strom trägt, sagt die Dichte darunter nichts
-    const bar = busBars(board, n, q.amps * k)[0]; if (bar) { excused = true; if (t.state !== 'unauffällig' || q.loose) bars.push(`${name(q.net)} (${bar.ref})`); continue }
+    // aber nur dort, wo sie liegt: Bleibt mit ihr eine Bahn des Netzes zu schwach, entschuldigt sie nichts
+    const bar = busBars(board, n, q.amps * k)[0]; if (bar && bridged(board, n, q.amps * k)) { excused = true; if (t.state !== 'unauffällig' || q.loose) bars.push(`${name(q.net)} (${bar.ref})`); continue }
     if (q.loose && j > DENSE) loose.push(name(q.net))
     const say = `${name(q.net)}: ${de(j, 0)} A/mm² bei ${de(q.amps * k, q.amps * k < 10 ? 1 : 0)} A auf ${q.layer}, x ${de(q.x)}, y ${de(q.y)}${t.like ? `; ${name(t.like.net)} mit demselben Strom nur ${de(t.like.j, 0)} A/mm², hier fehlt vermutlich Kupfer` : ''}`
     if (t.stop) stops.push(say)
@@ -130,5 +142,6 @@ export function sanitizeMeasured(raw: unknown): Measured | undefined {
   const copper = (Array.isArray(o.copper) ? o.copper : []).filter(q => q && s(q.net) && s(q.key) && s(q.layer) && [q.amps, q.j, q.x, q.y].every(n) && (q.rise === undefined || n(q.rise)) && (q.like === undefined || q.like && s(q.like.net) && n(q.like.j))).slice(0, 60)
   const parts = (Array.isArray(o.parts) ? o.parts : []).filter(p => p && s(p.ref) && s(p.key) && [p.w, p.chip, p.limit].every(n) && (p.up === undefined || n(p.up))).slice(0, 400)
   const notes = (Array.isArray(o.notes) ? o.notes : []).filter(x => x && s(x.from) && s(x.ref) && s(x.text) && s(x.key) && (x.level === 'warn' || x.level === 'error')).slice(0, 60)
-  return copper.length || parts.length || notes.length ? { copper, parts, ...(notes.length ? { notes } : {}) } : undefined
+  const sim = sanitizeSim(o.sim)
+  return copper.length || parts.length || notes.length || sim.length ? { copper, parts, ...(notes.length ? { notes } : {}), ...(sim.length ? { sim } : {}) } : undefined
 }

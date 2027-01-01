@@ -3,7 +3,8 @@
 import { z } from 'zod'
 import type { ToolFn } from './calcTools'
 import type { Session } from './session'
-import { simAnalyze, type SimAnalyzeArgs, type SimFaultArgs, type SimMcArgs } from './sim'
+import { mergeMeasured } from '../core/current/measured'
+import { recorded, simAnalyze, type SimAnalyzeArgs, type SimFaultArgs, type SimMcArgs } from './sim'
 
 const common = {
   sources: z.array(z.object({ net: z.string(), volts: z.number(), series_ohm: z.number().min(0).optional().describe('Standard 0,05 (geschätzt)') })).optional().describe('▸Einspeisungen {net, volts, series_ohm (Standard 0,05 geschätzt)}¦; sonst aus Netznamen und Steckern angenommen'),
@@ -36,10 +37,17 @@ export function briefModel<T extends object>(out: T, all?: boolean): T {
   return { ...out, model: { ...m, simulated: odd, simulated_refs: rest.map(p => p.ref), ...(guess.length ? { with_estimated_values: guess.map(p => p.ref) } : {}), hint: 'detail: true zeigt Modell und geschätzte Werte je Bauteil.' } }
 }
 
+/** Was die Simulation findet, zählt auch im Gesamturteil (release_check, run_checks, Fenster) */
+function keep<T extends object>(s: Session, run: () => T): T {
+  const { out, ran } = recorded(run); if (!ran) return out
+  const b = s.need(), measured = mergeMeasured(b.measured, { copper: [], parts: [], ran }); if (JSON.stringify(measured) !== JSON.stringify(b.measured)) s.board = { ...b, measured }
+  return ran.trial ? { ...out, in_verdict: `Nicht ins Gesamturteil übernommen, weil es ein Versuch neben den Vorgaben ist: ${ran.trial}. Gilt der Wert im Betrieb, mit set_net_voltage oder set_net_rules eintragen und neu rechnen.` } : out
+}
+
 export function registerSimTools(tool: ToolFn, s: Session) {
   tool('sim_run', 'Schaltung simulieren: Netzspannungen (nets) und Bauteilströme (currents) im Arbeitspunkt oder als Zeitverlauf (tstop_ms); spice: true gibt die SPICE-Netzliste. Kein Ersatz für Messung; ICs ohne Modell stehen in model.not_simulated¦, ihr Strom fehlt, solange loads nicht angegeben ist.',
     { ...common, nets: z.array(z.string()).optional().describe('¦Netznamen, an denen die Spannung gemessen wird'), currents: z.array(z.string()).optional().describe('¦Bauteilkennungen, deren Strom gemessen wird (z. B. "R1", "D1")'), tstop_ms: time.describe('¦Zeitbereich in ms; ohne Angabe nur der Arbeitspunkt'), start_from_zero: z.boolean().optional().describe('Zeitverlauf ab 0 V/0 A (Einschalten)¦ statt aus dem Arbeitspunkt'), method: z.enum(['euler', 'trapez']).optional().describe('¦Standard trapez'), points: z.number().int().min(10).max(400).optional().describe('¦Punkte je Kurve in der Antwort, Standard 100'), spice: z.boolean().optional().describe('¦true = nur die Netzliste (.cir); mit LTspice gegengerechnet, nicht simulierte Bauteile fehlen'), detail },
-    ({ spice, detail, ...a }) => briefModel(spice ? s.simSpice(a) : s.simRun(a), detail), true)
+    ({ spice, detail, ...a }) => briefModel(spice ? s.simSpice(a) : keep(s, () => s.simRun(a)), detail), true)
   tool('sim_montecarlo', 'Streuung einer Spannung (net) oder eines Stroms (ref) über die Bauteiltoleranzen; jetzt sim_analyze mit kind "montecarlo".', { ...common, net: z.string().optional(), ref: z.string().optional(), tstop_ms: time, ...spread, ...mc }, a => s.simMonteCarlo(a), true)
   tool('sim_faults', 'Einzelfehler durchspielen; jetzt sim_analyze mit kind "faults".', { ...common, net: z.string().optional(), ref: z.string().optional(), tstop_ms: time, ...spread, ...faults }, a => s.simFaults(a), true)
   tool('sim_spice', 'Die Schaltung als SPICE-Netzliste ausgeben; jetzt sim_run mit spice: true.', { ...common, tstop_ms: time.describe('mit Angabe .tran, sonst .op'), nets: z.array(z.string()).optional().describe('Netze für .print') }, a => s.simSpice(a), true)
@@ -53,7 +61,7 @@ export function registerSimTools(tool: ToolFn, s: Session) {
     ({ detail, ...a }) => {
       const idle = Object.keys(a).filter(k => k !== 'kind' && a[k as keyof typeof a] !== undefined && !(k in common) && !USES[a.kind].includes(k))
       if (idle.length) throw new Error(`sim_analyze ${a.kind} kennt ${idle.join(', ')} nicht. Dafür gibt es: ${[...USES[a.kind], ...Object.keys(common)].join(', ')}.`)
-      if (a.kind === 'montecarlo' || a.kind === 'faults') { const { kind, ...rest } = a; return briefModel(kind === 'faults' ? s.simFaults(rest as SimFaultArgs) : s.simMonteCarlo(rest as SimMcArgs), detail) }
-      return briefModel(simAnalyze(s.need(), a as SimAnalyzeArgs), detail)
+      if (a.kind === 'montecarlo' || a.kind === 'faults') { const { kind, ...rest } = a; return briefModel(keep(s, () => kind === 'faults' ? s.simFaults(rest as SimFaultArgs) : s.simMonteCarlo(rest as SimMcArgs)), detail) }
+      return briefModel(keep(s, () => simAnalyze(s.need(), a as SimAnalyzeArgs)), detail)
     }, true)
 }

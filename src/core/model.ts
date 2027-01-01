@@ -234,6 +234,10 @@ export interface Board {
   pairTargets?: Record<string, { ohm: number; tol?: number }>
   /** Spannung je Netz (Netzname → V), die nicht im Netznamen steht: aus dem Entwurfsplan oder vom Nutzer. Geht jeder Herleitung vor (review/voltages.ts) */
   netVolts?: Record<string, { min: number; nom: number; max: number; source: 'plan' | 'nutzer' }>
+  /** Was an den Steckern anliegt (Netzname → Versorgung oder Last); daraus rechnet der Leistungsbaum alle Ströme (current/tree.ts). Die Spannung steht in netVolts */
+  plugs?: Record<string, import('./current/plugInput').PlugInput>
+  /** Betriebsfälle: Last in Prozent, Tastgrad, Dauer (current/plugInput.ts) */
+  loadCases?: import('./current/plugInput').LoadCase[]
   /** Eigene Drehkorrektur für die JLC-Bestückungsliste je Footprint-Name (Grad, ersetzt den Tabellenwert). */
   cplRot?: Record<string, number>
   /** Nulllage in der Bestückungsliste aus dem Abgleich mit der Katalog-Bauform: 'LCSC-Nummer|Footprintname' → Grad (export/jlc.ts) */

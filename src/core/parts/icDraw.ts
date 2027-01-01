@@ -8,6 +8,8 @@ export interface IcDraw {
   /** ein Ausgang, höchstens (A) */ pin: number
   what: string
   /** Typ sicher erkannt: Die Werte sind eine Obergrenze. Sonst nur eine übliche Größe */ sure: boolean
+  /** Die Obergrenze gehört zu diesem Typ (Datenblatt oder Eintrag der Reihe). Fehlt das Feld, ist sie nur die übliche Größe der Bausteinart: Sie darf angesetzt werden, aber keine Frage schließen */ proven?: true
+  /** Größe der Bausteinart nur geschätzt (Funkbausteine, Audiowandler: je nach Betrieb und Typ sehr verschieden): Die Leistung wird angesetzt, die Frage danach bleibt */ guess?: true
   /** Ausgänge gegen Masse oder Versorgung geschaltet (Logik, Mikrocontroller): Im Baustein fallen höchstens 0,5 V ab, nicht die ganze Versorgung */ logic?: true
   /** max ist nur eine übliche Größe (das Doppelte des typischen Werts oder allein aus der Beschreibung), keine Obergrenze */ usual?: true
 }
@@ -27,9 +29,11 @@ const TYPES: [RegExp, number, number, number, number, string][] = [
   [/MAX1704|DW01|FS312/, 0.01, 0.1, 0.01, 0.01, 'Akkuwächter'],
   [/LIS2|LIS3|MPU\d|BM[EPI]\d|SHT\d|TMP\d/, 0.3, 3, 0.02, 0.02, 'Sensor'],
   [/MAX318\d\d|ADS\d{3}|MCP3\d|HX711/, 1.5, 15, 0.03, 0.03, 'Wandlerbaustein'],
+  [/SX12[67]\d|LLCC68|RFM9\d/, 10, 130, 0.02, 0.02, 'Funkbaustein'],
+  [/PCM(51|17|18|42)\d\d|CS4[23]\d\d|ES8\d{3}|WM8\d{3}|AK4[45]\d\d/, 25, 60, 0.05, 0.05, 'Audiowandler'],
   [/ATM90/, 13, 20, 0.05, 0.02, 'Energiezähler'],
   [/PE42\d\d|SKY13\d|BGS\d/, 0.02, 0.2, 0, 0, 'HF-Schalter'],
-  [/MAX-M\d|NEO-\d|L76|L86/, 25, 70, 0.05, 0.02, 'Satellitenempfänger'],
+  [/MAX-M\d|NEO-\d|(?<![A-Z])L[78]6[A-Z]?(?!\d)/, 25, 70, 0.05, 0.02, 'Satellitenempfänger'],
   [/PC8[1-4]7|EL8[1-4]7|EL357|LTV-?(8[1-4]7|357)|TLP(18[1-5]|29\d|52[1-4]|62\d|78\d)(?!\d)|4N[23]\d|CNY17/, 5, 50, 0.01, 0.05, 'Optokoppler'],
   [SMALL_OP, 2, 10, 0.16, 0.08, 'Operationsverstärker']
 ]
@@ -55,10 +59,10 @@ const PIN_A = 0.04, MCU_OUT = 0.2
 /** text: Wert und Bestellnummer; more: Beschreibung oder Katalogart, nur für die übliche Größe */
 export function icDraw(text: string, more = ''): IcDraw | undefined {
   const t = text.toUpperCase(), sheet = DATA.find(([re]) => re.test(t)), k = TYPES.find(([re]) => re.test(t)), op = opModel(text), logic = k && /Logik|isolator|Speicher|Sensor|Spannungsw|Energie|Komparator/.test(k[5]) ? { logic: true as const } : {}
-  if (sheet) return { typ: sheet[1], max: sheet[2], what: sheet[3], out: k?.[3] ?? (op?.comp ? 0.08 : op ? 0.16 : 0), pin: k?.[4] ?? (op ? 0.08 : 0), sure: !!(k || op), ...logic, ...(op?.comp ? { logic: true as const } : {}) }
-  if (op) { const n = /324|339|2901|2902|0[678]4|6004/.test(op.name) ? 4 : 2; return { typ: op.iq * 1000 * n, max: Math.max(2 * op.iq * 1000 * n, k?.[2] ?? 2), ...(k ? {} : { usual: true as const }), what: `Ruhestrom ${op.name}`, out: op.comp ? 0.08 : 0.16, pin: op.comp ? 0.02 : 0.08, sure: true, ...(op.comp ? { logic: true as const } : {}) } }
+  if (sheet) return { typ: sheet[1], max: sheet[2], what: sheet[3], out: k?.[3] ?? (op?.comp ? 0.08 : op ? 0.16 : 0), pin: k?.[4] ?? (op ? 0.08 : 0), sure: !!(k || op), proven: true, ...logic, ...(op?.comp ? { logic: true as const } : {}) }
+  if (op) { const n = /324|339|2901|2902|0[678]4|6004/.test(op.name) ? 4 : 2; return { typ: op.iq * 1000 * n, max: Math.max(2 * op.iq * 1000 * n, k?.[2] ?? 2), ...(k ? { proven: true as const } : { usual: true as const }), what: `Ruhestrom ${op.name}`, out: op.comp ? 0.08 : 0.16, pin: op.comp ? 0.02 : 0.08, sure: true, ...(op.comp ? { logic: true as const } : {}) } }
   const l = icLoad(text, undefined, undefined)
-  if (l) return { typ: l.i.typ, max: l.i.max ?? Math.max(2 * l.i.typ, k?.[2] ?? 0), ...(l.i.max === undefined && !k ? { usual: true as const } : {}), what: `Stromaufnahme (${l.note})`, out: k?.[3] ?? MCU_OUT, pin: k?.[4] ?? PIN_A, sure: true, logic: true }
-  if (k) return { typ: k[1], max: k[2], what: `übliche Stromaufnahme, ${k[5]}`, out: k[3], pin: k[4], sure: true, ...logic }
+  if (l) return { typ: l.i.typ, max: l.i.max ?? Math.max(2 * l.i.typ, k?.[2] ?? 0), ...(l.i.max === undefined && !k ? { usual: true as const } : { proven: true as const }), what: `Stromaufnahme (${l.note})`, out: k?.[3] ?? MCU_OUT, pin: k?.[4] ?? PIN_A, sure: true, logic: true }
+  if (k) return { typ: k[1], max: k[2], what: `übliche Stromaufnahme, ${k[5]}`, out: k[3], pin: k[4], sure: true, ...logic, ...(/^(Funkbaustein|Audiowandler)$/.test(k[5]) ? { guess: true as const } : {}) }
   const w = WORDS.find(([re]) => re.test(`${t} ${more.toUpperCase()}`)); return w ? { typ: w[1], max: w[2], what: `übliche Stromaufnahme, ${w[3]}`, out: Infinity, pin: Infinity, sure: false, usual: true } : undefined
 }

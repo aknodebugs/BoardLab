@@ -9,4 +9,4 @@
 .cotab td input { width: 100%; min-width: 0; box-sizing: border-box; }
 .cotab tr.off { color: var(--dim); }
 .cotab .lost { color: var(--warn); }
-.field input[aria-invalid], .num input[aria-invalid] { outline: 2px solid var(--bad, var(--warn)); }
+.field input[aria-invalid=true], .num input[aria-invalid=true] { outline: 2px solid var(--bad, var(--warn)); }

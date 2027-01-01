@@ -19,13 +19,15 @@ export function bareRise(board: Board, f: Footprint, pk: PkgInfo, rb: number, uR
   return rb * (1 + uRb) + SAFE * edge * k0 / (2 * Math.PI * K_FR4 * t * m * a * k1)
 }
 
-let last: { ids: unknown[]; key: string; t: Map<string, number> } | undefined
+/** Einige Stände: Der Leistungsbaum rechnet erwarteten und größten Strom nacheinander */
+const KEEP = 6
+let last: { ids: unknown[]; key: string; t: Map<string, number> }[] = []
 /** Endtemperatur je Bauteil mit Unsicherheit (°C), aus der Wärmerechnung mit grobem Raster; gemerkt, solange sich Platine und Leistungen nicht ändern */
 function solved(board: Board, powers: PartPower[], ambient: number, calib: Calib): Map<string, number> {
   const ids = [board.footprints, board.tracks, board.vias, board.zones, board.pours, board.outline], key = JSON.stringify([ambient, powers, buildKey(board), knowledge()])
-  if (last && last.key === key && last.ids.every((x, i) => x === ids[i])) return last.t
+  const had = last.find(l => l.key === key && l.ids.every((x, i) => x === ids[i])); if (had) return had.t
   const r = simulateThermal(board, powers, calib({ ...defaultThermalSettings, ambient, maxCells: 12000 }, [])), t = new Map(r.parts.map(p => [p.ref, p.basis?.hi ?? p.steadyJunction]))
-  last = { ids, key, t }; return t
+  last = [{ ids, key, t }, ...last].slice(0, KEEP); return t
 }
 type Calib = typeof import('./partPower').calibSettings
 /** Höchste Temperatur (°C) der gefragten Bauteile, wenn alle ihre größte Leistung umsetzen. Fehlt ein Eintrag, ließ sie sich nicht bestimmen; undefined = noch kein Umriss, also keine Wärmerechnung */

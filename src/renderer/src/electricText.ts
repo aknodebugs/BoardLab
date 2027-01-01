@@ -14,7 +14,7 @@ export const voltText = (v: number) => v >= 1 ? `${three(v)} V` : v >= 1e-3 ? `$
 /** Erwärmung; über 100 K gelten die Kurven der IPC nicht mehr, dann steht keine Zahl da, die genau aussieht */
 export const riseText = (k: number, bound = false) => k > 100 ? bound ? 'bis über 100 K' : '> 100 K' : k > 0 && k < 0.1 ? '< 0,1 K' : `${bound ? '≤ ' : ''}+${de(k, k < 10 ? 1 : 0)} K`
 /** Woher der Strom kommt, in einem Wort */
-export const FROM_SHORT: Record<AmpsFrom, string> = { net: 'eingegeben', class: 'Netzklasse', flow: 'gerechnet', sim: 'Simulation', unknown: '' }
+export const FROM_SHORT: Record<AmpsFrom, string> = { net: 'eingegeben', class: 'Netzklasse', flow: 'gerechnet', sim: 'Simulation', tree: 'hergeleitet', unknown: '' }
 
 /** Wird das Netz zu warm? Erwärmung über der Grenze oder ein Leiter, der den Strom nicht trägt */
 export const tooWarm = (n: NetElectrics, dT = 10) => n.state !== 'ok' && (!!n.rise && n.rise.k > dT || n.current.amps !== undefined && (!!n.narrow && !n.solved && n.current.amps > n.narrow.cap || !!n.vias.load && n.vias.load.amps > n.vias.load.cap))

@@ -8,9 +8,10 @@ import type { PartLoad } from '@core/current/flow'
 import type { Board } from '@core/model'
 import { HEATSINKS, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { K_FR4, K_FR4_Z, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
-import { ampsFromWatts, ASK_K, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
+import { ampsFromWatts, ASK_K, effectivePowers, unproven, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { fmt, refSort } from './util'
 import { NumField, type Pkgs } from './panelParts'
+import type { Level } from './plugPanel'
 import { PartCard } from './viewPanel'
 import { BasisNote, OpenQuestions, copperAnswer, stackAnswer, useQuestions, type Answer } from './basisNote'
 import { collectQuestions, rangeShort, type Question } from './basisText'
@@ -91,7 +92,7 @@ function FlowAxis({ board, value, onPick, forced }: { board: Board; value?: 'x' 
 }
 
 export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat,
-  pins, afterRun, runText, runDisabled, busy: busyIn, busyText, cancel, others, coupled, partLoads, measure, kz, asks, onChange, onView, dropped }: {
+  pins, afterRun, runText, runDisabled, busy: busyIn, busyText, cancel, others, coupled, partLoads, measure, kz, asks, onChange, onView, dropped, level = 'experte', simple }: {
   board: Board; pkgs: Pkgs; powers: Record<string, number>; setPowers: (p: Record<string, number>) => void
   /** automatisch geschätzte Leistungen (core/thermal/autoPower); powers sind nur die eigenen Werte */
   auto: AutoPower[]
@@ -120,6 +121,8 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   onChange: (b: Board) => void
   /** Angaben eintragen, die die Platine selbst nicht ändern (Verlustdaten, Netzströme): Ergebnisse bleiben stehen und gelten als veraltet */
   onView: (b: Board) => void
+  /** Umfang der Eingabe; unterhalb von „experte" steht simple statt der Pin- und Bauteillisten */
+  level?: Level; simple?: (env: ReactNode, asks: number) => ReactNode
   /** FR4 quer der Rechnung (kalibriert oder Standard) */
   kz?: { value: number; calibrated?: number }
 }) {
@@ -262,8 +265,15 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
     return p?.basis && { ...p.basis, inputs: [...(resolved.get(ref)?.rth.inputs ?? []), ...(basis?.inputs ?? [])], limits: [...(p.basis.limits ?? []), ...(basis?.limits ?? [])] }
   }
 
+  const envFold = <details className="env" data-help="thermal">
+        <summary>Umgebung und Kühlung <small>{fmt(settings.ambient, 0)} °C · {settings.cooling === 'forced' ? `Lüfter ${fmt(settings.airSpeed, 1)} m/s` : 'freie Konvektion'}{settings.enclosure ? ' · im Gehäuse' : ''}</small></summary>
+        {envBlock}
+      </details>
+
   return (
     <>
+      {level !== 'experte' && simple?.(level === 'einfach' ? <NumField label="Umgebungstemperatur" value={settings.ambient} unit="°C" onChange={v => set({ ambient: v })} /> : envFold, auto.filter(a => unproven(a) && !(a.ref in powers)).length)}
+      {level === 'experte' && <>
       {pins}
       <h3 data-help="thermal">Bauteile – Leistung oder Strom <small>Σ {fmt(total, 2)} W</small></h3>
       <p className="hint"><b>geschätzt</b>: aus Schaltung oder Datenblatt vorbelegt. <b>offen</b>: unbekannt und nicht eingerechnet, Wert eintragen. Bauteil anklicken zeigt den Rechenweg.</p>
@@ -300,12 +310,11 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
       )}
       {selected && selF && selR && <LossFields key={selected} board={board} f={selF} cls={selR.data?.cls ?? selR.cls} lib={lib} onChange={onView} />}
 
-      <details className="env" data-help="thermal">
-        <summary>Umgebung und Kühlung <small>{fmt(settings.ambient, 0)} °C · {settings.cooling === 'forced' ? `Lüfter ${fmt(settings.airSpeed, 1)} m/s` : 'freie Konvektion'}{settings.enclosure ? ' · im Gehäuse' : ''}</small></summary>
-        {envBlock}
-      </details>
+      {envFold}
 
       <OpenQuestions list={open} answer={answer} />
+      </>}
+      {level !== 'experte' && result && <OpenQuestions list={open.filter(q => q.kind === 'rth').slice(0, 1)} answer={answer} />}
 
       <div className="runrow">
         <button className="primary run" title="Berechnen (Strg+Eingabe)" disabled={busy !== null || (runDisabled ?? total + copperHeat <= 0)} onClick={run}>
@@ -350,7 +359,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
             <tbody>{planes.map(p => <tr key={p.name}><td>{p.name}</td><td className="r">{fmt(p.max, 1)} °C</td><td className="r">{fmt(p.mean, 1)} °C</td></tr>)}</tbody>
           </table>}
           <table className="tbl thtbl">
-            <thead><tr><th>Bauteil</th><th className="r">W</th><th className="r" title="Kupfer der Bestückungsseite an den Pads">Platine</th><th className="r" title="mit dem Bereich, in dem der wahre Wert erwartet wird">Sperrschicht</th><th /></tr></thead>
+            <thead><tr><th>Bauteil</th><th className="r">W</th><th className="r" title="Kupfer der Bestückungsseite an den Pads">Platine</th><th className="r" title="mit dem Bereich, in dem der wahre Wert erwartet wird">Sperr&shy;schicht</th><th /></tr></thead>
             <tbody>{hot.map(p => { const s = tjState(p, unknown.length); return (
               <tr key={p.ref} onClick={() => setSelected(p.ref)} className={p.ref === selected ? 'on' : ''}>
                 <td><b>{p.ref}</b></td><td className="r">{p.power < 0.0005 ? '< 0,001' : fmt(p.power, p.power < 0.095 ? 3 : 2)}</td><td className="r" title={result.model === 'lagen' ? `Bestückungsseite ${fmt(p.steadyBoard, 1)} °C, Gegenseite ${fmt(p.steadyOther, 1)} °C, ${p.viasUnder} Vias darunter` : undefined}>{degC(p.steadyBoard)}</td><td className="r">{degC(p.steadyJunction)}{p.steadyJunction <= TOO_HOT && <small>{rangeShort(p.basis) || 'nicht bekannt'}</small>}</td><td><span className={`chip ${s.cls}`} title={s.why}>{s.text}</span></td>

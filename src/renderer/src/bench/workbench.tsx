@@ -1,6 +1,7 @@
 // Prüfstand (Schritt Messen): fünf Bereiche Schaltung, Versorgung, Kupfer, Wärme und Firmware um eine gemeinsame Rechnung.
 // Ausgangszustand = Platine, Schaltplan und gespeicherte Einspeisung/Lasten (board.bench). Änderungen am Prüfstand sind erst einmal nur
 // ausprobiert; „behalten“ schreibt sie über onChange (mit Rückgängig) in Schaltplan, Platine und Projekt. Gerechnet wird im Hintergrund (simWorker.ts).
+import { givenOf, simNotes, type SimRun } from '@core/review/simNotes'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import type { PartLibrary } from '@core/parts/resolve'
@@ -36,6 +37,8 @@ export interface WorkbenchProps {
   onChange?: (b: Board, o?: { view?: boolean }) => void
   /** Rückgängig und Wiederholen des Projekts (Strg+Z, Strg+Y im ganzen Schritt) */
   undo?: () => void; redo?: () => void
+  /** Befunde ohne ausprobierte Änderungen, für das Gesamturteil */
+  onJudged?: (r: SimRun) => void
   /** eingestellte Umgebungstemperatur des Schritts „Strom & Wärme“ */
   ambient?: number
   /** Bereich Firmware: Zeitlauf der Platine mit Sketch (measurePanel.tsx) */
@@ -79,7 +82,8 @@ function Bench(p: WorkbenchProps & { who: string }) {
   const r = res?.r, busy = !res || res.sig !== sig
   // Zweite Stufe im Hintergrund: Kupfer, Regelschleifen, Firmware und nachgerechnete Vorschläge. Sie braucht die ganze Platine.
   const fw = useFirmware(board), jsig = sig + JSON.stringify(fw ?? null), judge = useJob(), [jr, setJr] = useState<{ sig: string; j: Judgement } | null>(null)
-  useEffect(() => { if (!busy && r && r.sources.some(s => Number.isFinite(s.v))) judge.run<Judgement>({ kind: 'judge', q: { board: lightBoard(board), state, trials, load, closed, pots, lib: p.lib, ambient: p.ambient, fw, noCopper: !!p.system } }, 'judge', j => setJr({ sig: jsig, j })) }, [busy, jsig, !!r]) // eslint-disable-line react-hooks/exhaustive-deps
+  const given = givenOf({ sources: Object.keys(state.sources ?? {}), loads: state.loads?.map(l => l.net), closed, max: load === 'max' })
+  useEffect(() => { if (!busy && r && r.sources.some(s => Number.isFinite(s.v))) judge.run<Judgement>({ kind: 'judge', q: { board: lightBoard(board), state, trials, load, closed, pots, lib: p.lib, ambient: p.ambient, fw, noCopper: !!p.system } }, 'judge', j => { setJr({ sig: jsig, j }); if (!trials.length && !p.system) p.onJudged?.({ found: simNotes(board, j.findings, given), parts: r.parts.map(x => x.ref), given }) }) }, [busy, jsig, !!r]) // eslint-disable-line react-hooks/exhaustive-deps
   const judged = jr?.sig === jsig ? jr.j : undefined, copperBoard = useMemo(() => widenTrials(board, trials), [board, trials])
 
   // ---------- Änderungen
